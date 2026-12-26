@@ -2,8 +2,7 @@ name: Code quality
 
 on:
   push:
-    branches: ["**"]
-  pull_request:
+    branches: [unstable]
 
 permissions:
   contents: read
@@ -29,16 +28,18 @@ jobs:
           cache-dependency-glob: uv.lock
 
       # The rules are in pyproject.toml: pyflakes (unused names, undefined names) and syntax errors.
-      # Formatting is not checked yet: the code base was never auto-formatted, so a format check would
-      # flag nearly every file. Add `ruff format --check` once a one-time format commit has landed.
       - name: Lint
-        run: uvx ruff check src tests --output-format=github
+        run: uv run --frozen ruff check src tests --output-format=github
+
+      # The tree is format-clean; a file that is not fails here. Fix it with: ruff format src tests tools benchmarks
+      - name: Format
+        run: uv run --frozen ruff format --check src tests tools benchmarks
 
       - name: Compile every module (catches syntax errors on the target Python)
-        run: uv run --no-project python -m compileall -q src tests
+        run: uv run --frozen python -m compileall -q src tests
 
   mypy:
-    name: Type check core/ (error count may only go down)
+    name: Type check core/ (no errors allowed)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -52,15 +53,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
-      - name: Install mypy and the runtime packages
-        run: |
-          uv sync --frozen
-          uv pip install mypy
-          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Install the locked packages (mypy is pinned in the dev group)
+        run: uv sync --frozen
 
       - name: Type check
-        run: |
-          set +e
-          mypy | tee mypy-output.txt
-          python .github/scripts/check_mypy_count.py mypy-output.txt
-          exit $?
+        run: uv run --frozen mypy   # any error fails; src/core is at zero and stays there

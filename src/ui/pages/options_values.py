@@ -29,6 +29,10 @@ class OptionsValues:
     def audio_format(self) -> str:
         return self.audio_format_combo.currentData() or "MP3"
 
+    def audio_language(self) -> str:
+        """F35: "" (the site's default) or language codes such as "en" or "en, de"."""
+        return self.audio_language_edit.text().strip()
+
     def mp3_quality(self) -> str:
         """Audio bitrate label (e.g. "192 kbps") or "Auto"."""
         return self.mp3_quality_combo.currentData() or "Auto"
@@ -68,6 +72,10 @@ class OptionsValues:
     def save_comments(self) -> bool:
         """Item 21: extract comments into the info.json sidecar."""
         return self.save_comments_check.isChecked()
+
+    def download_scope(self) -> str:
+        """F34: "media" | "subtitles" | "thumbnail"."""
+        return self.download_scope_combo.currentData() or "media"
 
     def download_thumb(self) -> bool:
         return self.download_thumb_check.isChecked()
@@ -161,6 +169,13 @@ class OptionsValues:
             good = parse_proxy_list(text)[0]
             return good[0] if good else tokens[0]
         return text
+
+    def proxy_policy(self) -> str:
+        """F33: "auto" | "direct" | "required" | "prefer_direct" | "prefer_proxy"."""
+        return self.proxy_policy_combo.currentData() or "auto"
+
+    def proxy_rules(self) -> str:
+        return self.proxy_rules_edit.toPlainText()
 
     def proxy_list(self) -> list:
         """Every usable proxy in the box (see core.net.proxy_pool.parse_proxy_list)."""

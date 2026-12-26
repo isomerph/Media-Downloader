@@ -1,5 +1,7 @@
 # Development
 
+See also: [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (symptoms and what to report), [DEPENDENCIES.md](DEPENDENCIES.md) (pinning, updates, approving a new library).
+
 How to set up a working copy, run the tests, what the automated checks do, and where things live. Contribution rules are in [CONTRIBUTING.md](../CONTRIBUTING.md); releases are in [releasing.md](releasing.md).
 
 ## 🛠️ Set up
@@ -8,6 +10,7 @@ Follow [RUN_FROM_SOURCE.md](RUN_FROM_SOURCE.md) (git, uv, FFmpeg, `uv sync --pyt
 
 ```bash
 uv pip install pytest ruff mypy vulture   # the checks CI runs (uvx/uv run --with works too)
+# CI runs the suite with `python tests/run_suite.py` (unittest, one process per file); use that for the final check, not a single pytest run
 git switch unstable                       # work happens here; release PRs go to main
 ```
 
@@ -20,12 +23,19 @@ uv sync
 uv run python tests/run_suite.py        # the whole suite, one process per test file (what CI runs)
 uv run python -m pytest tests/test_reach.py -q   # one file, run from the repo root with src on the path
 uvx ruff check src tests
+uvx ruff format --check src tests tools benchmarks   # CI fails on unformatted files; fix with `ruff format`
 uv run python -m mypy                   # run from the repo root
 ```
 
-`tests/run_suite.py` runs each test file in its own process. A file that fails is retried once; if the retry passes it
-is logged as FLAKY and the run still shows it, so flaky tests are visible and not hidden. Do not use
+`tests/run_suite.py` runs each test file in its own process. A file that fails is run once more for
+diagnosis; if the retry passes it is logged as FLAKY, but the first failure still fails the run (a flaky test is a bug). Do not use
 `unittest discover`: tests rely on one process per file.
+
+The suite has a warning budget of zero: a test file fails if it prints a Qt message that `tests/_testkit.py` does not
+silence on purpose, or if an exception escapes a Qt slot or a thread, even when every test in it passes. CI also runs
+with `-W error`, so Python warnings fail too (run it like CI with `--dev-flags "-X dev -W error"`). A flaky test file
+can be quarantined openly in `tests/quarantine.json` (owner, reason, expiry within 60 days; it still runs and is
+reported); see `tests/quarantine.py`.
 
 Dependencies come from `pyproject.toml` and `uv.lock` (there is no `requirements.txt`; the headless server is the `server` group in the same file). After editing dependencies run `uv lock` and commit both files. Python 3.12 or newer is required (the packaged builds ship 3.13).
 Install [Node.js](https://nodejs.org) too (it checks the browser extension's capture rules). FFmpeg and FFprobe are
@@ -41,19 +51,29 @@ install, because a skipped test proves nothing.
 `python benchmarks/benchmark_downloads.py` compares one connection (what a browser uses) with several. By default it
 uses a local server that gives every connection the same fixed speed, the way many file hosts do. With
 `--url https://...` it times your own file on a real server; some servers already give one connection your full speed,
-and then extra connections gain nothing. The result is written to `benchmarks/last_run.md`.
+and then extra connections gain nothing. The result is written to `benchmarks/last_run.md` (not created yet; the file appears when you run it).
+
+### Benchmark matrix
+
+`python benchmarks/benchmark_matrix.py` runs six server behaviours (clean, per-connection throttle, random drops,
+429 limits, latency, slow first part) against this app, curl and aria2c (when installed), in random order, with a
+SHA-256 check on every result. See [BENCHMARKS.md](BENCHMARKS.md) for how to read it and the latest numbers.
 
 ### Automated checks (GitHub Actions)
+
+Every check except the release and the pull-request labels runs only when a change is pushed to `unstable`. Nothing re-runs
+them for the pull request to `main`, on `main`, on a schedule or for a release: the pull request shows the results of its
+latest `unstable` commit, and a release is built from code that already passed.
 
 | Workflow | What it does |
 |---|---|
 | `tests.yml` | `tests/run_suite.py` on Windows, Linux and macOS, FFmpeg check, skipped-test check, log upload |
-| `code-quality.yml` | Ruff (F, E9, B, I, UP, S rules), mypy and a compile check |
-| `security.yml` | CodeQL for Python and `pip-audit` on the locked dependencies; also runs weekly |
+| `code-quality.yml` | Ruff lint (F, E9, B, I, UP, S rules), Ruff format check, mypy (zero errors allowed) and a compile check |
+| `security.yml` | CodeQL for Python and `pip-audit` on the locked dependencies (one advisory without a fix, CVE-2026-137940 in Pillow's `ImageMath`, is ignored on purpose; see the comment in the workflow) |
 | `docker.yml` | Builds the server image from the locked `server` group and runs a smoke test |
 | `coverage.yml` | Coverage report and JUnit results uploaded as an artifact |
 | `build.yml` | PyInstaller build of the Windows app, file check, starts `mdu-cli.exe`, uploads a zip |
-| `release.yml` | Push a tag such as `v1.0.0`: version check, tests, build, then a GitHub release with the zips, checksums, a Sigstore signature, an SBOM, notes and build provenance (see [releasing.md](releasing.md)) |
+| `release.yml` | Push a tag such as `v1.0.0`: version check, build (no tests; they ran on `unstable`), then a GitHub release with the zips, checksums, a Sigstore signature, an SBOM, notes and build provenance (see [releasing.md](releasing.md)) |
 | `pr.yml` | Labels pull requests by the files they change and checks the title |
 | `dependabot.yml` | Weekly update pull requests for Python packages and for the actions themselves |
 

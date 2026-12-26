@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from core.system import associations, autostart, integration
+from core.system import associations, autostart, integration, suppressed
 
 EXTENSION_FRESH_SECONDS = 14 * 24 * 3600
 NAG_INTERVAL_SECONDS = 24 * 3600
@@ -145,7 +145,7 @@ def repair(settings: dict, install_app_dir=None, reg=None, host_installer: Calla
                 (host_installer or integration.install)(install_app_dir)
                 done.append("browser")
             except Exception:  # noqa: BLE001
-                pass
+                suppressed.note()
     return done
 
 

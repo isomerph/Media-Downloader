@@ -60,6 +60,13 @@ Right-click queue items for **Retry with…** and bulk actions.
 
 ## 8. Settings explained
 
+### Send finished files to the cloud
+Settings > Automation can send each finished download to a cloud service through [rclone](https://rclone.org). Install
+rclone (the button in that group does it with winget), run `rclone config` once in a terminal to sign in to your service,
+then pick the destination here, for example `mydrive:Downloads`. **Keep my copy** uploads a copy; **Move** deletes your
+local file after rclone has uploaded it. The app never sees your cloud password, private downloads are never uploaded,
+and the destination is never exported or imported with settings. Failures are shown as a notification and in the log.
+
 ### Parallel downloads
 How many downloads run at the same time (Queue page, **Queue settings**). More is faster until your connection or the
 websites push back. Two to four is a good start.
@@ -78,6 +85,28 @@ random variation). Use it when a site says you are making too many requests.
 ### Proxy rotation
 Put several proxies in the proxy box, one per line. Each download uses the next one in turn, and a proxy that keeps
 failing is skipped for a while.
+
+### Audio language and several audio tracks
+Advanced options > Audio > **Audio language**: type a language code such as `en` to pick that audio when a video offers
+several. Type several (`en, de`) to keep one track per language in the same file; each track is tagged with its language
+so a player can list them. If the video does not list the language, it downloads with its normal audio. This applies to
+the quality list and Audio only downloads, not to the quality presets or a custom format selector. Quality goes up to
+8K (4320p) where the site offers it. HDR names (HDR10, HDR10+, HLG, Dolby Vision) are what the site reports about a
+stream, not a check of the saved file.
+
+### Proxy policy and per-site rules
+Advanced options > Network > **Proxy policy** says what a download does with the proxy: *Automatic* (a proxy you set is
+required; none means direct, as before), *Direct only*, *Proxy required*, *Direct first, then proxy* or *Proxy first,
+then direct*. **Proxy rules per site** override it for chosen sites, one per line:
+
+    example.com = required
+    video.example.org = prefer_proxy via http://p1:8080, socks5://p2:1080
+    lan.local = direct
+
+The most specific site wins and a rule covers subdomains. *Proxy required* never connects directly: not when the proxy
+is down, not on a retry, not on resume; with no proxy to use the download refuses to start. The route chosen and why
+appear in the item's timeline. Rules are not exported with settings because they can hold proxy passwords. Torrents
+use their own proxy setting.
 
 ### Connections per file
 Settings > Downloads > Advanced. With aria2c turned on, a file is fetched in pieces over several connections. More can
@@ -120,6 +149,8 @@ best left alone unless a site or network needs them.
 The **Advanced options** window has one tab per area: **Format**, **Audio**, **Subtitles**, **Metadata**, **Files**,
 **Authentication**, **Network**, **Extras**, **Processing** and **Developer**. **Apply to all tabs** (on the Format tab) re-applies the preferred quality to every link tab.
 
+**Subtitles or thumbnail only:** on the Metadata tab, **What to download** can be set to *Subtitles only* or *Thumbnail only*. The video is not fetched; the subtitles (languages and format from the Subtitles tab, automatic captions as set there) or the cover image are saved with the usual file name, for one link or a playlist. If nothing is found, the item fails with a reason rather than showing Done.
+
 ---
 
 ## ⌨️ Command-line mode
@@ -157,10 +188,36 @@ uv run python src/ui/main.py --cli --url URL --dry-run
 
 ---
 
+
+### Controlling a running app from a script (`--ctl`)
+
+`--cli` downloads on its own and exits. `--ctl` instead talks to an app or server that is already running (Local API on),
+so a script can queue links, wait for them and read the result. Every command prints **one JSON document** on stdout and
+nothing else there (warnings go to stderr):
+
+```bash
+uv run python src/ui/main.py --ctl add https://example.com/a.mp4 --folder ./downloads --wait --timeout 600
+uv run python src/ui/main.py --ctl wait ID1 ID2 --timeout 120
+uv run python src/ui/main.py --ctl status
+```
+
+```json
+{"schema": 1, "ok": true,  "command": "add", "result": {"ids": ["a1b2"], "items": [], "rejected": [], "wait": {}}}
+{"schema": 1, "ok": false, "command": "get", "error": {"code": "not_found", "message": "API returned 404: ..."}}
+```
+
+- Commands: `status`, `list [--status S]`, `get ID`, `explain ID`, `activity ID`, `add URL... [--folder F] [--allow-duplicates] [--wait --timeout N]`, `wait ID... [--timeout N]`, `pause|resume|cancel|retry|remove ID`, `queue pause|resume|cancel|retry-failed`, `history [--query Q] [--limit N]`, `stats`, `show-window`, `projects`, `project ID [--kind K] [--limit N]`, `project-run ID`.
+- **Operation IDs** are the download IDs that `add` returns in `result.ids`; pass them to `get`, `wait` and the others. Links the app refused are listed in `result.rejected`.
+- `wait` and `add --wait` return when every download is Done, Failed or Canceled, or when the time limit (at most 300 seconds) passes; then each item has `timed_out`.
+- **Exit status:** 0 success; 1 a download failed or was canceled, or the app refused the request; 2 wrong arguments; 3 timed out while waiting; 4 the app is not reachable or the token was rejected.
+- **Error codes:** `usage`, `unreachable`, `unauthorized`, `not_found`, `rate_limited`, `bad_request`, `server_error`.
+- Connection: `MDU_API_TOKEN` (or the token file of the app), `MDU_API_URL` or `MDU_API_PORT` (default 8765).
+- The schema number changes only when an existing field changes meaning or is removed; new fields can appear.
+
 ## Run headless with the web console or Docker
 
 ```
 uv run python src/core/system/integration.py serve --host 0.0.0.0 --allowed-host nas.lan
 ```
 
-Open `http://nas.lan:8765/` and sign in with the API token (the token file path is printed at start, or set `MDU_API_TOKEN`). With Docker: edit the token in `docker-compose.yml`, then `docker compose up -d`. The server speaks plain HTTP; put it behind an HTTPS reverse proxy before exposing it to the internet. The Docker image is built from the locked `server` dependency group and smoke-tested by CI on every change to it. For a service at boot see [SYSTEMD.md](SYSTEMD.md).
+Open `http://nas.lan:8765/` and sign in with the API token (the token file path is printed at start, or set `MDU_API_TOKEN`). With Docker: set `MDU_API_TOKEN` in `docker-compose.yml` to a long random value (for example `openssl rand -hex 24`; leave it empty to let the server make one in `/config`; sample placeholders such as "change-me" are refused and short or guessable tokens print a warning), then `docker compose up -d`. The server speaks plain HTTP; put it behind an HTTPS reverse proxy before exposing it to the internet. The Docker image is built from the locked `server` dependency group and smoke-tested by CI on every change to it. For a service at boot see [SYSTEMD.md](SYSTEMD.md).

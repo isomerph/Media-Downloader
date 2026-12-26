@@ -91,6 +91,10 @@ _REPAIR_HINTS = {
         "runtime to resolve media URLs. Download from "
         "https://deno.land/ and place `deno.exe` in `bin\\`."
     ),
+    "Node.js": (
+        "Optional. Does the same job as Deno (version 20 or newer). Install it from https://nodejs.org/ "
+        "or with `winget install OpenJS.NodeJS.LTS`."
+    ),
     "Deno test": ("Optional. Download from https://deno.land/ and place `deno.exe` in `bin\\`."),
     "Download folder": (
         "Choose a folder you have write access to via Settings \u2192 Downloads \u2192 Default destination."

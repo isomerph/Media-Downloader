@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-GB = 1024**3
 MB = 1024**2
 DEFAULT_RESERVE_MB = 500
 _TRACKING_KEYS = {"fbclid", "gclid", "mc_cid", "mc_eid", "igshid", "si", "feature", "ref", "ref_src"}
@@ -91,7 +90,7 @@ def reserve_bytes(megabytes) -> int:
 
 def human(n: float) -> str:
     n = max(0.0, float(n)) if n == n else 0.0
-    for index, unit in enumerate(("B", "KB", "MB", "GB", "TB")):
+    for _index, unit in enumerate(("B", "KB", "MB", "GB", "TB")):
         if unit == "B" and n < 1024:
             return f"{n:.0f} B"
         if unit != "B" and (round(n, 1) < 1024 or unit == "TB"):  # 1023.97 KB is "1.0 MB", not "1024.0 KB"

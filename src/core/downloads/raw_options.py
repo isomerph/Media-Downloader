@@ -5,6 +5,8 @@ Split out of core/processing/media.py; everything here is still importable from 
 import shlex
 from dataclasses import dataclass, field
 
+from core.system import suppressed
+
 # Flags that execute programs, load other configuration or pick files we manage.
 DENIED_FLAGS = {
     "--exec": "runs a program",
@@ -154,7 +156,7 @@ def _canonical_tokens(tokens: list[str]) -> list[str]:
             try:
                 name = match(name)
             except Exception:  # noqa: BLE001 - unknown or ambiguous: yt-dlp reports it itself
-                pass
+                suppressed.note()
             token = name + equals + value
         out.append(token)
     return out

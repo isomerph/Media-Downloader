@@ -186,7 +186,7 @@ class DirectWorker:
                                 attempt_headers.get("Referer", ""), opts, attempt_headers.get("Cookie", ""), candidate
                             ),
                         }
-                    self._engine = engine(  # type: ignore[arg-type]
+                    self._engine = engine(
                         strip_url_credentials(candidate) if not is_ftp_url(candidate) else candidate,
                         opts.get("direct_folder") or ".",
                         filename=opts.get("direct_filename") or None,

@@ -176,7 +176,7 @@ class LinkInfoDialog(QDialog):
                 row["acodec"],
                 row["bitrate_label"],
                 row["size"],
-                row["container"] + ("  ·  HDR" if row.get("hdr") else ""),
+                row["container"] + (f"  ·  {row.get('hdr_label') or 'HDR'}" if row.get("hdr") else ""),
             ]
             for c, value in enumerate(values):
                 item = QTableWidgetItem(str(value))

@@ -353,6 +353,24 @@ class ChecksController:
                     tr("Retry", "MainWindow"),
                     self._w._retry_failed_checks,
                 )
+            elif category == "host_not_found":
+                # A mistyped link ("nvngx.nvng") fails the same way as a lost connection does; say what is most
+                # likely, and name the host so the typo is easy to spot.
+                try:
+                    from urllib.parse import urlparse as _urlparse
+
+                    bad_host = _urlparse(url if "//" in url else "//" + url).hostname or url
+                except ValueError:
+                    bad_host = url
+                self._w._show_banner(
+                    "bad_host",
+                    "warning",
+                    tr(
+                        "No site was found for {host}. Check the link for a typing mistake. "
+                        "If other sites do not open either, check your internet connection.",
+                        "MainWindow",
+                    ).format(host=bad_host),
+                )
             elif category == "unsupported":
                 # Site-support diagnostic: yt-dlp has no suitable
                 # extractor for this URL. The banner's "View supported

@@ -7,9 +7,11 @@ failed that time; [run from source](RUN_FROM_SOURCE.md) instead.
 
 You always need **FFmpeg and FFprobe** installed. They are not bundled.
 
+Some sites need yt-dlp to run JavaScript to find the media link. For that, install **Deno** or **Node.js 20 or newer** (either one is enough; the app prefers Deno). The setup wizard offers one of them when neither is found.
+
 ## Linux (x86-64)
 
-1. Download `MediaDownloaderUltra-linux-x86_64.tar.gz` from the release and check it against `SHA256SUMS`:
+1. Download `MediaDownloaderUltra-v<version>-linux-x86_64.tar.gz` from the release and check it against `SHA256SUMS`:
    `sha256sum -c SHA256SUMS --ignore-missing`
    From 0.1.3 on the checksums are also signed by this project's release workflow (Sigstore). To check that yourself
    (needs [cosign](https://docs.sigstore.dev/cosign/installation/)), download `SHA256SUMS.sigstore.json` too:
@@ -17,7 +19,7 @@ You always need **FFmpeg and FFprobe** installed. They are not bundled.
    The app's built-in update check does the same verification for you.
 2. Unpack and run:
    ```bash
-   tar -xzf MediaDownloaderUltra-linux-x86_64.tar.gz
+   tar -xzf MediaDownloaderUltra-v<version>-linux-x86_64.tar.gz
    ./MediaDownloaderUltra/MediaDownloaderUltra          # the window
    ./MediaDownloaderUltra/mdu-cli --help                # the command line
    ```
@@ -31,7 +33,7 @@ Start at sign-in (Settings) writes `~/.config/autostart/media-downloader-ultra.d
 
 ## macOS (Apple silicon)
 
-1. Download `MediaDownloaderUltra-macos-arm64.zip`, check it against `SHA256SUMS` (`shasum -a 256 <file>`), and unzip it.
+1. Download `MediaDownloaderUltra-v<version>-macos-arm64.zip`, check it against `SHA256SUMS` (`shasum -a 256 <file>`), and unzip it.
 2. Drag `MediaDownloaderUltra.app` to Applications.
 3. The app is not signed or notarized, so macOS blocks the first launch. Right-click the app, choose **Open**, then
    **Open** again. If macOS still refuses, run `xattr -dr com.apple.quarantine /Applications/MediaDownloaderUltra.app`.

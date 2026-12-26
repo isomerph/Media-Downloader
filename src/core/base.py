@@ -22,6 +22,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
+from core.system import suppressed
+
 # ============================================================================
 # constants - Constants, enums, and static configuration for Media Downloader Ultra.
 # ============================================================================
@@ -139,7 +141,7 @@ def _resolve_known() -> int:
                 setattr(module, attr, getattr(importlib.import_module(source), attr))
                 fixed += 1
         except Exception:  # noqa: BLE001
-            pass
+            suppressed.note()
     return fixed
 
 
@@ -435,6 +437,12 @@ _DOWNLOAD_SETTINGS_SECRET_KEYS = _QUEUE_SECRET_OPTION_KEYS | frozenset(
         # the URL itself (Discord, Slack, Teams all do this). Strip on
         # export for the same reason proxy URLs are stripped.
         "webhook_url",
+        # Where finished files are sent: a hand-made file must not turn that on or change it.
+        "cloud_upload_enabled",
+        "cloud_remote",
+        "cloud_upload_mode",
+        "cloud_site_folders",
+        "proxy_rules",  # may hold proxy addresses with passwords
         # Phase 7 item 13: post_download_command is a shell command the
         # user configured. Exporting it would hand command execution to
         # whoever receives the file; strip and re-confirm on import.
@@ -873,7 +881,7 @@ def rebuild_database() -> dict:
     try:
         old = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=10.0, isolation_level=None)
         try:
-            for table, bucket, query in (
+            for _table, bucket, query in (
                 ("history", history_rows, "SELECT id, date, status, url, title, data FROM history ORDER BY seq"),
                 ("kv", kv_rows, "SELECT key, value FROM kv"),
             ):
@@ -1781,6 +1789,8 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     validated["download_subs"] = _bool_field(raw, base, "download_subs", False)
     validated["include_auto_captions"] = _bool_field(raw, base, "include_auto_captions", True)
     validated["download_thumb"] = _bool_field(raw, base, "download_thumb", False)
+    validated["audio_language"] = _str_field(raw, base, "audio_language", "", allow_empty=True)[:80]
+    validated["download_scope"] = _enum_field(raw, base, "download_scope", DOWNLOAD_SCOPES, "media")
     validated["dark_mode"] = _bool_field(raw, base, "dark_mode", False)
     validated["auto_check_ytdlp_updates"] = _bool_field(raw, base, "auto_check_ytdlp_updates", True)
     validated["auto_check_app_updates"] = _bool_field(raw, base, "auto_check_app_updates", True)
@@ -2131,7 +2141,16 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     # Stale partial files: manual cleanup stays the default; the app sweeps on its own only when asked to.
     validated["deps_wizard_done"] = _bool_field(raw, base, "deps_wizard_done", False)
     validated["auto_clean_stale_partials"] = _bool_field(raw, base, "auto_clean_stale_partials", False)
+    validated["auto_clean_stale_action"] = _enum_field(
+        raw, base, "auto_clean_stale_action", ("stale", "trash"), "stale"
+    )
+    validated["auto_clean_stale_daily"] = _bool_field(raw, base, "auto_clean_stale_daily", False)
     validated["auto_clean_stale_days"] = _int_field(raw, base, "auto_clean_stale_days", 30, min_val=1, max_val=365)
+    # Cloud upload through rclone (core/system/rclone.py): off by default; never exported or imported.
+    validated["cloud_upload_enabled"] = _bool_field(raw, base, "cloud_upload_enabled", False)
+    validated["cloud_remote"] = _str_field(raw, base, "cloud_remote", "", allow_empty=True).strip()[:300]
+    validated["cloud_site_folders"] = _str_field(raw, base, "cloud_site_folders", "", allow_empty=True)[:4000]
+    validated["cloud_upload_mode"] = _enum_field(raw, base, "cloud_upload_mode", ("copy", "move"), "copy")
     validated["notify_on_complete"] = _bool_field(raw, base, "notify_on_complete", True)
     validated["notify_only_when_all_done"] = _bool_field(raw, base, "notify_only_when_all_done", False)
     validated["scheduled_start"] = _str_field(raw, base, "scheduled_start", "", allow_empty=True)
@@ -2223,6 +2242,8 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
         allow_empty=True,
     )
     validated["proxy"] = _str_field(raw, base, "proxy", "", allow_empty=True)
+    validated["proxy_policy"] = _enum_field(raw, base, "proxy_policy", PROXY_POLICIES, "auto")
+    validated["proxy_rules"] = _str_field(raw, base, "proxy_rules", "", allow_empty=True)[:4000]
     validated["user_agent"] = _str_field(raw, base, "user_agent", "", allow_empty=True)
     validated["max_retries"] = _int_field(raw, base, "max_retries", 3, min_val=0, max_val=10)
     for setting, default in (
@@ -2617,17 +2638,13 @@ from core.constants import (  # noqa: E402,F401 (moved out of this file; still i
     COOKIE_PROFILES_SCHEMA_VERSION,
     COOKIE_SOURCE_OPTIONS,
     DEFAULT_ARIA2C_CONNECTIONS,
-    DEFAULT_BANDWIDTH_SCHEDULES,
     DEFAULT_CATEGORY_FOLDERS,
     DEFAULT_COMPLETION_ACTION,
-    DEFAULT_COMPLETION_ACTION_DELAY_SECONDS,
     DEFAULT_DOWNLOAD_ARCHIVE_PATH,
     DEFAULT_MAX_CONCURRENT_DOWNLOADS,
-    DEFAULT_PER_SITE_SPEED_LIMITS,
-    DEFAULT_STALL_TIMEOUT_SECONDS,
-    DEFAULT_WEBHOOK_EVENTS,
     DOWNLOAD_PROFILES_PATH,
     DOWNLOAD_PROFILES_SCHEMA_VERSION,
+    DOWNLOAD_SCOPES,
     ERROR_CATEGORIES,
     FILENAME_FORMAT_OPTIONS,
     FILENAME_TEMPLATES,
@@ -2653,13 +2670,13 @@ from core.constants import (  # noqa: E402,F401 (moved out of this file; still i
     PRIORITY_LEVELS,
     PRIORITY_RANK,
     PRIVATE_DOWNLOAD_DIR_NAME,
+    PROXY_POLICIES,
     QUALITY_PRESET_MAP,
     QUALITY_PRESETS,
     QUEUE_FILTER_DEBOUNCE_MS,
     QUEUE_STATE_PATH,
     QUEUE_STATE_SCHEMA_VERSION,
     RETRY_BACKOFF_BASE_SECONDS,
-    RETRY_BACKOFF_MAX_SECONDS,
     RETRY_CATEGORY_KEYS,
     RETRY_POLICY_KEYS,
     SAFE_TO_OPEN_EXTENSIONS,
@@ -2675,7 +2692,6 @@ from core.constants import (  # noqa: E402,F401 (moved out of this file; still i
     SUBTITLE_FORMAT_OPTIONS,
     THEMES,
     THUMBNAIL_FORMAT_OPTIONS,
-    TRANSIENT_ERROR_TYPES,
     UNDO_BAR_HIDE_MS,
     URL_CACHE_TTL_SECONDS,
     URL_RULES_PATH,

@@ -20,14 +20,10 @@ jobs:
       - name: Tag must match __version__
         run: python .github/scripts/release_tools.py check-version "$GITHUB_REF_NAME"
 
-  tests:
-    name: Run the tests first
-    needs: verify
-    uses: ./.github/workflows/tests.yml
-
+  # The tests are not repeated here: the code was tested when it was pushed to unstable.
   build:
     name: Build
-    needs: tests
+    needs: verify
     uses: ./.github/workflows/build.yml
 
   publish:
@@ -52,7 +48,7 @@ jobs:
           path: dist
 
       - name: Windows build must be there
-        run: test -f dist/MediaDownloaderUltra-windows.zip
+        run: test -f "dist/MediaDownloaderUltra-${GITHUB_REF_NAME}-windows.zip"
 
       # Software bill of materials: every locked runtime package with its version and hash (CycloneDX 1.5), written from
       # uv.lock so it describes exactly what the build was made from. It is listed in SHA256SUMS and so is signed too.
@@ -60,7 +56,7 @@ jobs:
         uses: astral-sh/setup-uv@v7
 
       - name: Write the software bill of materials
-        run: uv export --format cyclonedx1.5 --frozen --no-dev --output-file dist/MediaDownloaderUltra-sbom.cdx.json
+        run: uv export --format cyclonedx1.5 --frozen --no-dev --output-file "dist/MediaDownloaderUltra-${GITHUB_REF_NAME}-sbom.cdx.json"
 
       - name: Write the checksums and the release notes
         env:
@@ -103,10 +99,12 @@ jobs:
           files=$(find dist -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.cdx.json' -o -name SHA256SUMS -o -name SHA256SUMS.sigstore.json \) | sort)
           # Publishing a release on the GitHub website creates the tag and the release at once, so the release
           # already exists (with only the source archives) by the time this job has built the files. In that case
-          # add the files to it instead of failing. The title, pre-release choice and any notes you wrote stay.
+          # add the files to it instead of failing. The title is set to "Media Downloader Ultra <tag>"; the pre-release choice and any notes you wrote stay.
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; adding the build files to it."
             gh release upload "$TAG" $files --clobber
+            # Publishing on the website names the release after the last commit ("Merge pull request #40 ...").
+            gh release edit "$TAG" --title "Media Downloader Ultra $TAG"
             body=$(gh release view "$TAG" --json body --jq .body)
             if [ -z "$(echo "$body" | tr -d '[:space:]')" ]; then
               gh release edit "$TAG" --notes-file release-notes.md

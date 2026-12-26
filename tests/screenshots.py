@@ -20,7 +20,7 @@ os.environ["MD_REDUCED_MOTION"] = "1"  # no fades: every image is the settled st
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
-PAGES = ("download", "queue", "torrents", "history", "tools", "settings")
+PAGES = ("download", "queue", "torrents", "feeds", "history", "tools", "settings")
 SIZES = ((1100, 720), (700, 520))
 TOLERANCE = 0.01  # mean difference per channel, as a fraction of 255 (1%)
 
@@ -55,7 +55,6 @@ def render(out: Path) -> list[Path]:
                 win.resize(width, height)
                 for name in PAGES:
                     win._show_page(name)
-                    win.pages.setCurrentIndex(PAGES.index(name))
                     app.processEvents()
                     path = out / f"{name}-{'dark' if dark else 'light'}-{width}x{height}.png"
                     win.grab().save(str(path))

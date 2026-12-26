@@ -423,8 +423,25 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         grid.addWidget(self.mp3_quality_label, row, 2)
         grid.addWidget(self.mp3_quality_combo, row, 3)
         row += 1
+        grid.addWidget(QLabel(tr("Audio language:", "OptionsPanel")), row, 0)
+        self.audio_language_edit = QLineEdit()
+        self.audio_language_edit.setPlaceholderText(tr("e.g. en  or  en, de", "OptionsPanel"))
+        self.audio_language_edit.setAccessibleName(tr("Audio language", "OptionsPanel"))
+        self.audio_language_edit.setToolTip(
+            tr(
+                "For videos that offer several audio languages. One code (en) picks that language; several "
+                "(en, de) keep one track per language in the same file. A video that does not list the "
+                "language downloads with its normal audio.",
+                "OptionsPanel",
+            )
+        )
+        grid.addWidget(self.audio_language_edit, row, 1, 1, 3)
+        row += 1
         self.audio_tab_note = QLabel(
-            tr("These options apply to Audio only downloads. Choose Audio only above.", "OptionsPanel")
+            tr(
+                "Save as and Audio quality apply to Audio only downloads. Audio language applies to videos too.",
+                "OptionsPanel",
+            )
         )
         self.audio_tab_note.setWordWrap(True)
         grid.addWidget(self.audio_tab_note, row, 0, 1, 4)
@@ -523,6 +540,20 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         # -- Thumbnail / metadata / chapters ---------------------------------
         grid = add_category(tr("Metadata", "OptionsPanel"), media_only=True)
         row = 0
+        grid.addWidget(QLabel(tr("What to download:", "OptionsPanel")), row, 0)
+        self.download_scope_combo = QComboBox()
+        self.download_scope_combo.addItem(tr("The media file", "OptionsPanel"), "media")
+        self.download_scope_combo.addItem(tr("Subtitles only", "OptionsPanel"), "subtitles")
+        self.download_scope_combo.addItem(tr("Thumbnail only", "OptionsPanel"), "thumbnail")
+        self.download_scope_combo.setToolTip(
+            tr(
+                "Subtitles only: save the subtitle files (languages and format from the Subtitles tab) "
+                "without the video.\nThumbnail only: save the cover image without the video.",
+                "OptionsPanel",
+            )
+        )
+        grid.addWidget(self.download_scope_combo, row, 1, 1, 3)
+        row += 1
         self.download_thumb_check = QCheckBox(tr("Download thumbnail image", "OptionsPanel"))
         grid.addWidget(self.download_thumb_check, row, 0, 1, 2)
 
@@ -795,6 +826,36 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         self.proxy_edit = QLineEdit()
         grid.addWidget(self.proxy_edit, row, 1, 1, 2)
         grid.addWidget(_muted(tr("http://host:port or socks5://host:port", "OptionsPanel")), row, 3)
+        row += 1
+
+        # F33: what a download does with the proxy, and per-site rules.
+        grid.addWidget(QLabel(tr("Proxy policy:", "OptionsPanel")), row, 0)
+        self.proxy_policy_combo = QComboBox()
+        self.proxy_policy_combo.addItem(tr("Automatic (a set proxy is required)", "OptionsPanel"), "auto")
+        self.proxy_policy_combo.addItem(tr("Direct only", "OptionsPanel"), "direct")
+        self.proxy_policy_combo.addItem(tr("Proxy required (never direct)", "OptionsPanel"), "required")
+        self.proxy_policy_combo.addItem(tr("Direct first, then proxy", "OptionsPanel"), "prefer_direct")
+        self.proxy_policy_combo.addItem(tr("Proxy first, then direct", "OptionsPanel"), "prefer_proxy")
+        self.proxy_policy_combo.setToolTip(
+            tr(
+                "Proxy required never connects directly, not even when the proxy is down or a download is retried "
+                "or resumed, so your real address is not revealed by accident.",
+                "OptionsPanel",
+            )
+        )
+        grid.addWidget(self.proxy_policy_combo, row, 1, 1, 3)
+        row += 1
+        grid.addWidget(QLabel(tr("Proxy rules per site:", "OptionsPanel")), row, 0)
+        self.proxy_rules_edit = QPlainTextEdit()
+        self.proxy_rules_edit.setPlaceholderText(
+            tr(
+                "one per line, e.g.\nexample.com = required\nvideo.example.org = prefer_proxy via http://p1:8080, socks5://p2:1080\nintranet.local = direct",
+                "OptionsPanel",
+            )
+        )
+        self.proxy_rules_edit.setFixedHeight(64)
+        self.proxy_rules_edit.setAccessibleName(tr("Proxy rules per site", "OptionsPanel"))
+        grid.addWidget(self.proxy_rules_edit, row, 1, 1, 3)
         row += 1
 
         grid.addWidget(QLabel(tr("User-Agent (optional):", "OptionsPanel")), row, 0)

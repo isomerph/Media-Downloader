@@ -11,6 +11,20 @@ spec = importlib.util.spec_from_file_location("release_tools", SCRIPT)
 tools = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tools)
 
+
+class VersionCommandTests(unittest.TestCase):
+    def test_version_matches_the_source_and_is_used_for_file_names(self):
+        import io
+        from contextlib import redirect_stdout
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = tools.main(["release_tools.py", "version"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.getvalue().strip(), tools.version_of_source(tools.ROOT / "src" / "core" / "constants.py"))
+        self.assertRegex(out.getvalue().strip(), r"^\d+\.\d+\.\d+")
+
+
 CHANGELOG = """# Changelog
 
 ## Unreleased

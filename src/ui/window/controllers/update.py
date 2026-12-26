@@ -18,6 +18,7 @@ from core.base import (
     __version__,
     tr,
 )
+from core.downloads.workers import quick_pool
 from core.safe import ascii_digits
 from core.utils import (
     app_update_repo_configured,
@@ -193,7 +194,7 @@ class UpdateController:
                     tr("Couldn't check for updates:\n{err}", "MainWindow").format(err=err),
                 )
 
-        run_in_background(worker, on_done=on_done, on_error=on_error)
+        run_in_background(worker, on_done=on_done, on_error=on_error, pool=quick_pool)
 
     def _show_update_result(self, current: str, latest, silent: bool = False) -> None:
         from core.utils import parse_version
@@ -350,7 +351,7 @@ class UpdateController:
                     tr("Couldn't update yt-dlp:\n\n{error}", "MainWindow").format(error=err),
                 )
 
-            run_in_background(worker, on_done=on_done, on_error=on_error)
+            run_in_background(worker, on_done=on_done, on_error=on_error, pool=quick_pool)
             return
 
         # Not frozen: the original pip path. M5 changed what we do with
@@ -458,7 +459,7 @@ class UpdateController:
                 tr("Couldn't update yt-dlp:\n\n{error}", "MainWindow").format(error=err),
             )
 
-        run_in_background(worker, on_done=on_done, on_error=on_error)
+        run_in_background(worker, on_done=on_done, on_error=on_error, pool=quick_pool)
 
     def _on_auto_app_update_toggled(self, checked: bool) -> None:
         self._w.settings["auto_check_app_updates"] = checked
@@ -589,7 +590,7 @@ class UpdateController:
                     tr("Couldn't check for updates:\n{err}", "MainWindow").format(err=err),
                 )
 
-        run_in_background(worker, on_done=on_done, on_error=on_error)
+        run_in_background(worker, on_done=on_done, on_error=on_error, pool=quick_pool)
 
     def _show_app_update_result(self, current: str, result: dict | None, silent: bool = False) -> None:
         from core.utils import parse_version

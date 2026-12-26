@@ -21,7 +21,7 @@ _AUDIO_OK = {
     "WebM": ("opus", "vorbis"),
 }
 
-_CAPTIONS = {2160: "4K", 1440: "2K", 1080: "Full HD", 720: "HD", 480: "SD"}
+_CAPTIONS = {4320: "8K", 2160: "4K", 1440: "2K", 1080: "Full HD", 720: "HD", 480: "SD"}
 
 
 def normalize_ui_level(value) -> str:

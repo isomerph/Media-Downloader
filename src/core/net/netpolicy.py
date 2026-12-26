@@ -73,11 +73,19 @@ class HostLimiter:
             else:
                 self._in_use.pop(host, None)
 
-    def penalize(self, host: str) -> int:
-        """The server pushed back: halve its cap (never below 1) and return the new cap."""
+    def penalize(self, host: str, burst_window: float = 0.0) -> int:
+        """The server pushed back: halve its cap (never below 1) and return the new cap.
+
+        A download that opens 16 connections at once can get 12 refusals in the same moment. With ``burst_window`` set,
+        complaints that arrive within that many seconds of the last halving belong to the same burst and do not halve
+        again; otherwise 16 would collapse to 1 although the server allows 4."""
         with self._lock:
+            now = self._clock()
+            entry = self._penalty.get(host)
+            if burst_window > 0 and entry is not None and now - entry[1] < burst_window:
+                return self._cap_locked(host)
             new_cap = max(1, self._cap_locked(host) // 2)
-            self._penalty[host] = (new_cap, self._clock())
+            self._penalty[host] = (new_cap, now)
             if len(self._penalty) > self.MAX_REMEMBERED_HOSTS:
                 self._forget_recovered_locked()
             return new_cap
@@ -235,6 +243,20 @@ def _make_redirect_handler():
 _SameHostCredentialsRedirect = _make_redirect_handler()
 
 
+def _scoped_redirect(allowed):
+    class ScopedRedirect(_SameHostCredentialsRedirect):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            try:
+                ok = bool(allowed(newurl))
+            except Exception:  # noqa: BLE001 - a broken check must refuse, not allow
+                ok = False
+            if not ok:
+                raise urllib.error.URLError("refused a redirect outside the allowed scope")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    return ScopedRedirect
+
+
 def cookie_header_for(url: str, cookie_opts: dict | None) -> str:
     """The ``Cookie`` header the user's chosen cookie source holds for this URL ("" when none).
 
@@ -299,9 +321,14 @@ class NetworkPolicy:
     def header_dict(self) -> dict[str, str]:
         return dict(self.headers)
 
-    def opener(self):
-        """urllib opener that honours the proxy; used by the direct-file engine."""
+    def opener(self, redirect_allowed=None):
+        """urllib opener that honours the proxy; used by the direct-file engine.
+
+        ``redirect_allowed(url) -> bool`` is asked before every redirect is followed; a refusal stops the request
+        (the site grabber uses it to keep a crawl inside the site it was started on)."""
         handlers: list = [_SameHostCredentialsRedirect()]
+        if redirect_allowed is not None:
+            handlers = [_scoped_redirect(redirect_allowed)()]
         if self.proxy:
             handlers.append(urllib.request.ProxyHandler({"http": self.proxy, "https": self.proxy}))
         else:  # with a proxy the peer is the proxy itself, and the redirect check ran on the URL

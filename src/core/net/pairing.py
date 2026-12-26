@@ -22,6 +22,7 @@ TOKEN_RE = re.compile(r"[A-Za-z0-9_\-]{16,64}")
 # What a paired device may call: (method, route pattern)
 DEVICE_ROUTES = (
     ("GET", re.compile(r"/status")),
+    ("GET", re.compile(r"/stats")),
     ("GET", re.compile(r"/downloads")),
     ("GET", re.compile(r"/downloads/[\w\-]+/(activity|explain)")),
     ("POST", re.compile(r"/downloads")),
@@ -32,6 +33,7 @@ DEVICE_ROUTES = (
 
 READ_ONLY_ROUTES = (
     ("GET", re.compile(r"/status")),
+    ("GET", re.compile(r"/stats")),
     ("GET", re.compile(r"/downloads")),
     ("GET", re.compile(r"/downloads/[\w\-]+/(activity|explain)")),
 )

@@ -1275,7 +1275,7 @@ class HistoryWidget(QWidget):
         counts = {"passed": 0, "failed": 0, "unavailable": 0}
         changed = 0
         by_id = {e.get("id"): e for e in self.history}
-        for entry_id, result in zip(ids, results):
+        for entry_id, result in zip(ids, results, strict=False):
             entry = by_id.get(entry_id)
             if entry is None:
                 continue
@@ -1394,7 +1394,8 @@ class HistoryWidget(QWidget):
                 tr("Copy File Path", "HistoryWidget"), lambda p=file_path: QApplication.clipboard().setText(p)
             )
         menu.addAction(
-            tr("Copy URL", "HistoryWidget"), lambda u=entry.get("url", ""): QApplication.clipboard().setText(u)
+            tr("Copy URL", "HistoryWidget"),
+            lambda u=entry.get("url", ""): QApplication.clipboard().setText(u),  # noqa: B008 (bound now, on purpose)
         )
 
         menu.addSeparator()
@@ -1457,7 +1458,7 @@ class HistoryWidget(QWidget):
         menu.addSeparator()
         menu.addAction(
             tr("Remove from History", "HistoryWidget"),
-            lambda eid=entry.get("id"): self._remove_entries([eid]),
+            lambda eid=entry.get("id"): self._remove_entries([eid]),  # noqa: B008 (bound now, on purpose)
         )
         return menu
 

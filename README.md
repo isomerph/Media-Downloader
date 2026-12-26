@@ -94,6 +94,7 @@ troubleshooting are all in **[docs/RUN_FROM_SOURCE.md](docs/RUN_FROM_SOURCE.md)*
 | [How to use](docs/USAGE.md) | First download, playlists, automation, command line, headless mode |
 | [Features](docs/FEATURES.md) | The full feature list and technology stack |
 | [Development](docs/DEVELOPMENT.md) | Tests, automated checks, project structure |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) · [Dependencies](docs/DEPENDENCIES.md) | Common problems and what to report; how libraries are pinned, updated and approved |
 | [Local API and MCP](docs/API.md) | Control the app from scripts and other tools |
 | [Browser extension](docs/BROWSER_EXTENSION.md) | Send links from your browser |
 | [Roadmap](ROADMAP.md) · [Changelog](Changelog.md) | What is planned and what changed |

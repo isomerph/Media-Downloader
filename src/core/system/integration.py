@@ -87,20 +87,47 @@ def _restrict_to_current_user(path: Path) -> bool:
     return True
 
 
-def load_or_create_token(path: Path) -> str:
-    """Return the saved token, creating a new random one on first use. On Windows the file's permissions are
-    applied to a token that already exists too (once per run), in case an older version left it readable."""
-    try:
-        token = Path(path).read_text(encoding="utf-8").strip()
-        if len(token) >= 24:
-            key = os.path.normcase(str(path))
-            if sys.platform == "win32" and key not in _ACL_DONE:
-                if _restrict_to_current_user(Path(path)):
-                    _ACL_DONE.add(key)
-            return token
-    except OSError:
-        pass
-    token = secrets.token_urlsafe(32)
+# Values that ship in sample files or are guessed first. A token that contains one of these is refused.
+_PLACEHOLDER_TOKEN_WORDS = (
+    "change-me",
+    "changeme",
+    "change_me",
+    "replace-me",
+    "replaceme",
+    "your-token",
+    "your_token",
+    "example",
+)
+_WEAK_TOKEN_WORDS = ("password", "secret", "token", "qwerty", "123456", "letmein", "admin")
+
+
+def check_token_strength(token: str) -> tuple[str, list[str]]:
+    """Judge a token given by the user (``MDU_API_TOKEN``). Returns ``(refusal, warnings)``: a non-empty refusal
+    means do not start; warnings are shown but the server still starts. An empty token is fine (a random one is
+    made)."""
+    if not token:
+        return "", []
+    if len(token) < 16:
+        return "MDU_API_TOKEN must be at least 16 characters", []
+    low = token.lower()
+    if any(word in low for word in _PLACEHOLDER_TOKEN_WORDS):
+        return (
+            "MDU_API_TOKEN is still a placeholder from a sample file; set your own long random value "
+            "(for example the output of: openssl rand -hex 24)",
+            [],
+        )
+    warnings: list[str] = []
+    if len(set(token)) < 6:
+        warnings.append("MDU_API_TOKEN uses very few different characters and is easy to guess")
+    elif any(word in low for word in _WEAK_TOKEN_WORDS):
+        warnings.append("MDU_API_TOKEN contains a common word and is easier to guess than a random value")
+    if len(token) < 24:
+        warnings.append("MDU_API_TOKEN is short; 32 or more random characters is recommended")
+    return "", warnings
+
+
+def _write_token(path: Path, token: str) -> bool:
+    """Save ``token`` to ``path``: owner-only from the first byte, complete or not at all. False when it could not be saved."""
     temp = Path(str(path) + f".{os.getpid()}.tmp")
     try:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -123,6 +150,33 @@ def load_or_create_token(path: Path) -> str:
             temp.unlink()
         except OSError:
             pass
+    else:
+        return True
+    return False
+
+
+def rotate_token(path: Path) -> str:
+    """Make a new random API token and save it over the old one (the old token stops working once the running app or
+    server uses the new one). Returns the new token, or "" when it could not be saved (the old one is then unchanged)."""
+    token = secrets.token_urlsafe(32)
+    return token if _write_token(path, token) else ""
+
+
+def load_or_create_token(path: Path) -> str:
+    """Return the saved token, creating a new random one on first use. On Windows the file's permissions are
+    applied to a token that already exists too (once per run), in case an older version left it readable."""
+    try:
+        token = Path(path).read_text(encoding="utf-8").strip()
+        if len(token) >= 24:
+            key = os.path.normcase(str(path))
+            if sys.platform == "win32" and key not in _ACL_DONE:
+                if _restrict_to_current_user(Path(path)):
+                    _ACL_DONE.add(key)
+            return token
+    except OSError:
+        pass
+    token = secrets.token_urlsafe(32)
+    _write_token(path, token)
     return token
 
 
@@ -329,6 +383,10 @@ class ApiBackend:
     def history(self, query: str, limit: int) -> list[dict]:
         return []
 
+    def show_window(self) -> bool:
+        """Bring the main window to the front. False when there is no window (the headless server)."""
+        return False
+
     def torrents(self):
         """The torrent hub (``core.downloads.torrent.TorrentHub``); tests replace it."""
         from core.downloads import torrent
@@ -486,6 +544,12 @@ class ApiService:
             restricted = scope == "device" or headers.get("x-mdu-client") == "extension"
             if restricted and not self._local_links_allowed() and route == "/downloads" and method == "POST":
                 self._refuse_local_links(data)
+            if route == "/grab" or route.startswith("/grab/"):
+                if restricted:
+                    raise ApiError(403, "Site grabber projects are not available to this client")
+                if method == "POST" and limits is not None:
+                    self._take(client, "expensive", 1, limits.expensive_per_minute, "site scans")
+                return 200, self._grab(method, route, query)
             return 200, self.invoke(lambda: self._dispatch(method, route, query, data, max_queued))
         except ApiError as exc:
             payload: dict[str, Any] = {"error": exc.message}
@@ -546,7 +610,7 @@ class ApiService:
         try:
             data = json.loads(body.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
-            raise ApiError(400, "Body must be JSON")
+            raise ApiError(400, "Body must be JSON") from None
         if not isinstance(data, dict):
             raise ApiError(400, "Body must be a JSON object")
         return data
@@ -568,13 +632,19 @@ class ApiService:
             except Exception:  # noqa: BLE001 - torrents are optional here
                 status["torrents"] = {}
             return status
+        if route == "/stats" and method == "GET":
+            return self._stats(mgr)
+        if route == "/window/show" and method == "POST":
+            if not self.backend.show_window():
+                raise ApiError(501, "There is no window: this is the headless server")
+            return {"shown": True}
         if route == "/downloads" and method == "GET":
             wanted = {s.strip().lower() for s in (query.get("status") or "").split(",") if s.strip()}
             try:
                 limit = max(1, min(5000, int(query.get("limit", 1000))))
                 offset = max(0, int(query.get("offset", 0)))
             except ValueError:
-                raise ApiError(400, "limit and offset must be numbers")
+                raise ApiError(400, "limit and offset must be numbers") from None
             rows = [
                 (i, it)
                 for i, it in list(mgr.queue_items.items())
@@ -623,11 +693,90 @@ class ApiService:
             try:
                 limit = max(1, min(500, int(query.get("limit", 50))))
             except ValueError:
-                raise ApiError(400, "limit must be a number")
+                raise ApiError(400, "limit must be a number") from None
             return {"entries": self.backend.history(query.get("q", ""), limit)}
         if route.startswith("/torrents"):
             return self._torrents(method, route, query, data)
         raise ApiError(404 if route != "/" else 400, "Unknown route or method")
+
+    @staticmethod
+    def _stats(mgr) -> dict:
+        """Live numbers: the combined speed of what is downloading now, who is downloading, and the counts."""
+        active = []
+        total = 0.0
+        for item_id, item in list(mgr.queue_items.items()):
+            if item.get("status") != "Downloading":
+                continue
+            speed = item.get("speed")
+            speed = float(speed) if isinstance(speed, (int, float)) and math.isfinite(speed) and speed > 0 else 0.0
+            total += speed
+            active.append({"id": item_id, "title": item.get("title"), "speed": speed, "eta": item.get("eta")})
+        return {
+            "speed_bytes_per_second": total,
+            "active": active,
+            "counts": mgr.summary_counts(),
+            "paused": bool(getattr(mgr, "queue_paused", False)),
+        }
+
+    # ---- site grabber projects (they need no window, so they run on the request thread) ---------------
+    GRAB_RUN_SECONDS = 120.0
+
+    def _grab(self, method: str, route: str, query: dict) -> Any:
+        from core.net import grabber_projects as gp
+        from core.net.grabber import GrabError
+
+        def project_json(p) -> dict:
+            return {
+                "id": p.id,
+                "name": p.name,
+                "url": p.url,
+                "settings": p.settings,
+                "last_run": p.last_run,
+                "last_report": p.last_report,
+            }
+
+        try:
+            if route == "/grab/projects" and method == "GET":
+                return {"projects": [project_json(p) for p in gp.list_projects()]}
+            m = re.fullmatch(r"/grab/projects/(\d+)(/run)?", route)
+            if m is None:
+                raise ApiError(404, "Unknown route or method")
+            pid = int(m.group(1))
+            if m.group(2) is None and method == "GET":
+                try:
+                    limit = max(1, min(5000, int(query.get("limit", 500))))
+                except ValueError:
+                    raise ApiError(400, "limit must be a number") from None
+                links = gp.load_results(pid)
+                kind = query.get("kind", "")
+                shown = [link for link in links if not kind or link.kind == kind]
+                return {
+                    "project": project_json(gp.get_project(pid)),
+                    "total": len(links),
+                    "links": [
+                        {"url": l.url, "name": l.name, "kind": l.kind, "size": l.size, "text": l.text}
+                        for l in shown[:limit]
+                    ],
+                }
+            if m.group(2) and method == "POST":
+                deadline = time.monotonic() + self.GRAB_RUN_SECONDS
+                result = gp.run_project(pid, should_stop=lambda: time.monotonic() > deadline)
+                finished = time.monotonic() <= deadline
+                return {
+                    "finished": finished,
+                    "saved": finished,
+                    "found": len(result.links),
+                    "new": result.new,
+                    "gone": result.gone,
+                    "pages_read": result.report.pages_read,
+                    "pages_failed": result.report.pages_failed,
+                    "stopped_at_limit": result.report.stopped_at_limit,
+                }
+            raise ApiError(404, "Unknown route or method")
+        except gp.ProjectError as exc:
+            raise ApiError(404, str(exc)) from exc
+        except GrabError as exc:
+            raise ApiError(502, f"The site could not be read: {exc}") from exc
 
     # ---- torrents ---------------------------------------------------------------------------------
     def _torrent_engine(self):
@@ -636,7 +785,7 @@ class ApiService:
         try:
             return self.backend.torrents().engine()
         except torrent.TorrentError as exc:
-            raise ApiError(501, str(exc))
+            raise ApiError(501, str(exc)) from exc
 
     @staticmethod
     def _public_settings(settings: dict) -> dict:
@@ -687,7 +836,7 @@ class ApiService:
                     row: dict[str, Any] = next((t for t in engine.torrents() if t["id"] == ident), {})
                     return {**torrent.public_torrent(row), **(extra or {})}
         except torrent.TorrentError as exc:
-            raise ApiError(400, str(exc))
+            raise ApiError(400, str(exc)) from exc
         raise ApiError(404, "Unknown route or method")
 
     def _add_torrents(self, data: dict, sources: list | None = None) -> list[dict]:
@@ -1066,6 +1215,9 @@ class ApiServer:
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "media-downloader-ultra", "version": "1"}
+WAIT_MAX_SECONDS = 300  # one tool call never blocks longer than this; the caller can ask again
+WAIT_DEFAULT_SECONDS = 60
+WAIT_POLL_SECONDS = 1.0
 
 _ID = {"type": "string", "description": "Download id from list_downloads"}
 TOOLS = [
@@ -1125,6 +1277,64 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"id": _ID}, "required": ["id"]},
     },
     {
+        "name": "wait_for_download",
+        "description": (
+            "Wait until a download is Done, Failed or Canceled, or until the time limit passes (then the current "
+            "state is returned with timed_out true; call again to keep waiting)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": WAIT_MAX_SECONDS},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "explain_download",
+        "description": "Why a download failed or is waiting: the plain-language reason and what to try.",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+    },
+    {
+        "name": "download_activity",
+        "description": "The timeline of one download (redirects, retries, connection changes).",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+    },
+    {
+        "name": "get_stats",
+        "description": "Live numbers: combined download speed in bytes per second, the downloads running now with their speed and ETA, and the queue counts.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "show_window",
+        "description": "Bring the Media Downloader window to the front (not available when the app runs without a window).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "list_grab_projects",
+        "description": "Saved site-grabber projects (address, scan settings, when each was last scanned).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "get_grab_project",
+        "description": "The links a saved site-grabber project found on its last scan.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer"},
+                "kind": {"type": "string", "description": "Only this kind, such as video, archive or document"},
+                "limit": {"type": "integer"},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "run_grab_project",
+        "description": "Scan a saved site-grabber project again (up to two minutes) and report new and gone links.",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]},
+    },
+    {
         "name": "queue_status",
         "description": "Queue counts and whether the queue is paused.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -1146,12 +1356,21 @@ TOOLS = [
 ]
 
 
+class ApiRequestError(RuntimeError):
+    """The Local API could not be used. ``status`` is the HTTP status the app answered with, or ``None`` when the
+    app could not be reached at all."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
 class ApiClient:
     def __init__(self, base: str, token: str, timeout: float = 30.0, client: str = ""):
         self.base, self.token, self.timeout = base.rstrip("/"), token, timeout
         self.client = client  # "extension" when the browser's native host is calling
 
-    def request(self, method: str, path: str, body: dict | None = None) -> Any:
+    def request(self, method: str, path: str, body: dict | None = None, timeout: float | None = None) -> Any:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(
             self.base + "/v1" + path,
@@ -1165,7 +1384,7 @@ class ApiClient:
         )
         try:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # the app is local: no proxy
-            with opener.open(req, timeout=self.timeout) as resp:
+            with opener.open(req, timeout=timeout or self.timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             try:
@@ -1173,15 +1392,51 @@ class ApiClient:
             except Exception:  # noqa: BLE001
                 detail = ""
             exc.close()
-            raise RuntimeError(f"API returned {exc.code}: {detail}")
+            raise ApiRequestError(f"API returned {exc.code}: {detail}", exc.code) from None
         except (urllib.error.URLError, OSError) as exc:
-            raise RuntimeError(
+            raise ApiRequestError(
                 f"Media Downloader is not reachable. Open the app and enable Local API in Settings. ({exc})"
-            )
+            ) from None
+
+
+def wait_for_download(
+    api: ApiClient,
+    item_id: str,
+    timeout: float,
+    poll: float = WAIT_POLL_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    """Poll one download until it finishes or ``timeout`` seconds pass. Returns the item plus ``timed_out``.
+    A missing download or an unreachable app raises (the caller reports it); the wait never runs past the limit."""
+    from urllib.parse import quote
+
+    timeout = max(1.0, min(float(timeout), float(WAIT_MAX_SECONDS)))
+    deadline = clock() + timeout
+    path = f"/downloads/{quote(str(item_id), safe='')}"
+    while True:
+        item = api.request("GET", path)
+        status = item.get("status") if isinstance(item, dict) else None
+        if status in FINISHED_STATUSES:
+            return {**item, "timed_out": False}
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return {**(item if isinstance(item, dict) else {}), "timed_out": True}
+        sleep(min(poll, remaining))
 
 
 def call_tool(api: ApiClient, name: str, args: dict[str, Any]) -> Any:
     from urllib.parse import quote
+
+    if name == "wait_for_download":
+        try:
+            seconds = float(args.get("timeout_seconds", WAIT_DEFAULT_SECONDS))
+        except (TypeError, ValueError):
+            raise RuntimeError('"timeout_seconds" must be a number') from None
+        return wait_for_download(api, str(args.get("id", "")), seconds)
+    if name in ("explain_download", "download_activity"):
+        item_id = quote(str(args.get("id", "")), safe="")
+        return api.request("GET", f"/downloads/{item_id}/{'explain' if name == 'explain_download' else 'activity'}")
 
     if name == "add_downloads":
         return api.request(
@@ -1193,6 +1448,21 @@ def call_tool(api: ApiClient, name: str, args: dict[str, Any]) -> Any:
         return api.request(
             "GET", "/downloads" + (f"?status={quote(str(args['status']))}" if args.get("status") else "")
         )
+    if name == "get_stats":
+        return api.request("GET", "/stats")
+    if name == "show_window":
+        return api.request("POST", "/window/show", {})
+    if name == "list_grab_projects":
+        return api.request("GET", "/grab/projects")
+    if name in ("get_grab_project", "run_grab_project"):
+        try:
+            pid = int(args.get("id"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            raise RuntimeError('"id" must be a project number') from None
+        if name == "run_grab_project":
+            return api.request("POST", f"/grab/projects/{pid}/run", {}, timeout=ApiService.GRAB_RUN_SECONDS + 30)
+        extra = "".join(f"&{k}={quote(str(args[k]))}" for k in ("kind", "limit") if args.get(k) not in (None, ""))
+        return api.request("GET", f"/grab/projects/{pid}" + (f"?{extra[1:]}" if extra else ""))
     if name == "queue_status":
         return api.request("GET", "/status")
     if name == "queue_control":
@@ -1242,7 +1512,9 @@ def handle_message(msg: dict, api: ApiClient) -> dict | None:
     if method == "tools/call":
         raw_params = msg.get("params")
         params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
-        name, args = params.get("name"), params.get("arguments") or {}
+        name, args = params.get("name"), params.get("arguments")
+        if args is None:
+            args = {}
         if name not in {t["name"] for t in TOOLS}:
             return err(-32602, f"Unknown tool: {name}")
         if not isinstance(args, dict):
@@ -1251,7 +1523,10 @@ def handle_message(msg: dict, api: ApiClient) -> dict | None:
             result = call_tool(api, name, args)
             return ok({"content": [{"type": "text", "text": json.dumps(result, indent=2)}], "isError": False})
         except Exception as exc:  # noqa: BLE001 - report tool failures to the model, not as protocol errors
-            return ok({"content": [{"type": "text", "text": str(exc)}], "isError": True})
+            text = str(exc)
+            if isinstance(exc, ApiRequestError) and exc.status in (401, 403) and not text.endswith("."):
+                text += ". The API token was missing or refused: set MDU_API_TOKEN, or start the app so its token file exists."
+            return ok({"content": [{"type": "text", "text": text}], "isError": True})
     return err(-32601, f"Method not found: {method}")
 
 
@@ -1736,7 +2011,7 @@ def _non_negative_int(text: str) -> int:
     try:
         value = int(text)
     except ValueError:
-        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number")
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
     if value < 0:
         raise argparse.ArgumentTypeError("must be 0 or more (0 = no timeout)")
     return value
@@ -1746,7 +2021,7 @@ def _port(text: str) -> int:
     try:
         value = int(text)
     except ValueError:
-        raise argparse.ArgumentTypeError(f"{text!r} is not a port number")
+        raise argparse.ArgumentTypeError(f"{text!r} is not a port number") from None
     if not 0 <= value <= 65535:
         raise argparse.ArgumentTypeError("a port is 0-65535")
     return value
@@ -1756,7 +2031,7 @@ def _non_negative_float(text: str) -> float:
     try:
         value = float(text)
     except ValueError:
-        raise argparse.ArgumentTypeError(f"{text!r} is not a number")
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
     if value < 0 or value != value:
         raise argparse.ArgumentTypeError("must be 0 or more")
     return value
@@ -2269,6 +2544,18 @@ def _saved_allow_local() -> bool:
     return bool(load_settings().get("api_allow_local_links", False))
 
 
+def rotate_token_main() -> int:
+    """``python integration.py rotate-token``: make a new API token file. A running app or server keeps the old token
+    until it is restarted (the app has its own "New API token" button that switches at once)."""
+    from core.base import API_TOKEN_PATH
+
+    if not rotate_token(Path(API_TOKEN_PATH)):
+        print("The new token could not be saved; the old one is unchanged.", file=sys.stderr)
+        return 1
+    print(f"A new API token was saved to {API_TOKEN_PATH}. Restart a running server to use it.")
+    return 0
+
+
 def serve_main(argv: list) -> int:
     """Run the local API with no window: ``python integration.py serve [--port N]``."""
     import argparse
@@ -2321,9 +2608,12 @@ def serve_main(argv: list) -> int:
     from core.base import APP_DATA_DIR, append_history, configure_logging, load_history
 
     token = os.environ.get("MDU_API_TOKEN", "").strip()
-    if token and len(token) < 16:
-        print("mdu: MDU_API_TOKEN must be at least 16 characters", file=sys.stderr)
+    refusal, token_warnings = check_token_strength(token)
+    if refusal:
+        print(f"mdu: {refusal}", file=sys.stderr)
         return 2
+    for warning in token_warnings:
+        print(f"mdu: warning: {warning}", file=sys.stderr)
     # Take the instance lock before anything loads the saved queue: a second server must not resume the same downloads.
     instance_lock = acquire_process_lock(Path(APP_DATA_DIR) / "mdu_serve.lock")
     if instance_lock is None:
@@ -2466,4 +2756,10 @@ if __name__ == "__main__":
         sys.exit(_module.serve_main(sys.argv[2:]))
     if _command == "cli":
         sys.exit(_module.cli_main(sys.argv[2:]))
-    sys.exit("usage: python integration.py {mcp|native-host|serve|cli}")
+    if _command == "rotate-token":
+        sys.exit(_module.rotate_token_main())
+    if _command == "ctl":
+        from core.system.ctl import ctl_main
+
+        sys.exit(ctl_main(sys.argv[2:]))
+    sys.exit("usage: python integration.py {mcp|native-host|serve|cli|ctl|rotate-token}")

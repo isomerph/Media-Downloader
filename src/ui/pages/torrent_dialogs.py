@@ -41,6 +41,7 @@ from core.base import tr
 from core.downloads import torrent as T
 from core.formatting import format_timestamp_localized
 from core.net import rss
+from core.system import suppressed
 from core.utils import format_size
 
 # ---------------------------------------------------------------------------
@@ -316,7 +317,7 @@ class TorrentSettingsDialog(QDialog):
             scroller.setFrameShape(QFrame.NoFrame)
             scroller.setWidget(page)
             self.tabs.addTab(scroller, tr(name, "Torrents"))
-        for key, default, kind, low, high in T.SETTINGS_TABLE:
+        for key, _default, kind, low, high in T.SETTINGS_TABLE:
             tab, label, tip, suffix = SETTING_UI[key]
             widget = self._make(key, kind, low, high, suffix)
             widget.setToolTip(tr(tip, "Torrents") if tip else "")
@@ -522,7 +523,7 @@ class AddTorrentDialog(QDialog):
                 if value is not None:
                     box.setChecked(str(value).lower() in ("true", "1"))
         except Exception:  # noqa: BLE001 - remembering the choices is a convenience only
-            pass
+            suppressed.note()
 
     def accept(self) -> None:
         try:
@@ -530,7 +531,7 @@ class AddTorrentDialog(QDialog):
             for key, box in self._boxes.items():
                 store.setValue(key, box.isChecked())
         except Exception:  # noqa: BLE001
-            pass
+            suppressed.note()
         super().accept()
 
     def _pick_files(self) -> None:

@@ -1,7 +1,7 @@
 # Threat model
 
 Who and what the app trusts, and where it checks. Use this before changing anything that touches the network, files,
-other programs or the local API: a change that moves a boundary needs a test in the security suite (ROADMAP item 16).
+other programs or the local API: a change that moves a boundary needs a test in the security suite (ROADMAP task S6 covers the LAN side).
 For reporting problems see `SECURITY.md`; for the API see `API.md`.
 
 ## What we protect
@@ -26,7 +26,7 @@ For reporting problems see `SECURITY.md`; for the API see `API.md`.
 | Website metadata (titles, file names, playlist entries, subtitles) | Untrusted | Cleaned before becoming a file name or folder; length, reserved names, separators, control characters and trailing dots are handled. |
 | Downloaded files and archives | Untrusted | Never run by the app. Archives are checked before extraction (paths, links, size, ratio, entry count) and extracted into a folder the app created. A scan hook can mark files. |
 | yt-dlp, FFmpeg, 7-Zip, libtorrent | Separate trust boundaries | They parse hostile input. The app keeps them away from secrets where it can (passwords go by standard input, not the command line, for 7-Zip), runs them without a shell, and keeps their output out of the log unless asked. Their own bugs are reported upstream. |
-| The update source (GitHub release) | Trusted after checks | The checksum comes from the same release as the file, so today a stolen release account could ship a bad build. Signed manifests (ROADMAP item 4) close this. |
+| The update source (GitHub release) | Trusted after checks | The checksum comes from the same release as the file, so today a stolen release account could ship a bad build. Signed checksums (ROADMAP task R1) close this. |
 
 ## Boundaries and the checks that guard them
 
@@ -45,8 +45,8 @@ These are open on purpose or not done yet; see `ROADMAP.md` for the owner and st
 
 - yt-dlp's own connections are not checked against internal addresses at connect time. Links from phones and the
   extension that point inside the network are refused when they are added (see `API.md`).
-- `unrar` takes the password on the command line (7-Zip does not).
-- Saved logins are only encrypted on Windows (DPAPI); elsewhere they sit in an owner-only file.
+- RAR passwords are typed to `unrar` on its input (`-p` with no value, so it asks and reads the pipe), never put on the command line; this follows the RAR source and could not be run against a real `unrar` here, so check it once with a password-protected RAR on Windows. 7-Zip is used first when it is installed.
+- Saved logins: Windows data protection (DPAPI) on Windows; the system keychain on macOS and Linux when one is available (`keyring` library; not run against a real keychain in CI); otherwise an owner-only file. Settings and Diagnostics say which. The torrent proxy password still uses the old file form on macOS and Linux. Backups and exports never contain logins.
 - LAN pairing can use HTTPS with a self-signed certificate, but there is no way yet to trust it other than comparing
   the fingerprint by eye.
 - The app checks the Sigstore signature on `SHA256SUMS` (exact release workflow and tag, GitHub Actions issuer) before it

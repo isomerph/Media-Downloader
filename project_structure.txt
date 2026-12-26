@@ -4,7 +4,6 @@
 |   |   +-- config.yml
 |   |   +-- feature_request.yml
 |   +-- scripts
-|   |   +-- check_mypy_count.py
 |   |   +-- check_test_log.py
 |   |   +-- release_tools.py
 |   +-- workflows

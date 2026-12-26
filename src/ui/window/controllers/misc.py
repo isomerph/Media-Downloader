@@ -317,6 +317,9 @@ class MiscController:
         current = self._w._current_settings_dict()
         merged = validate_settings(raw, base=current)
 
+        for key in ("cloud_upload_enabled", "cloud_remote", "cloud_upload_mode"):
+            if key in current:
+                merged[key] = current[key]  # where files are sent is never taken from a file
         risky_command = (merged.get("post_download_command") or "").strip()
         current_command = (current.get("post_download_command") or "").strip()
         if risky_command and risky_command != current_command:

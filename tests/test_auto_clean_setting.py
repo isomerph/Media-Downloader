@@ -50,6 +50,32 @@ class AutoClean(unittest.TestCase):
                 EventsController(window)._auto_clean_stale_partials()
             return old.exists(), (Path(d) / "_stale" / "a.mp4.part").exists(), done
 
+    def test_trash_choice_sends_old_partials_to_the_bin_not_the_stale_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = Path(d) / "a.mp4.part"
+            old.write_text("x")
+            past = time.time() - 60 * 86400
+            os.utime(old, (past, past))
+            window, done = self._window(d, True)
+            window.settings["auto_clean_stale_action"] = "trash"
+            sync = lambda fn, *a, on_done=None, **k: on_done(fn(*a))  # noqa: E731
+            with (
+                mock.patch("ui.window.controllers.events.run_in_background", sync),
+                mock.patch("core.system.trash.move_to_trash") as mover,
+            ):
+                EventsController(window)._auto_clean_stale_partials()
+            mover.assert_called_once()
+            self.assertFalse((Path(d) / "_stale").exists())
+            self.assertEqual(done, [1])
+
+    def test_new_settings_default_off_and_are_validated(self):
+        good = validate_settings({})
+        self.assertEqual(good["auto_clean_stale_action"], "stale")
+        self.assertFalse(good["auto_clean_stale_daily"])
+        bad = validate_settings({"auto_clean_stale_action": "shred", "auto_clean_stale_daily": "maybe"})
+        self.assertEqual(bad["auto_clean_stale_action"], "stale")
+        self.assertFalse(bad["auto_clean_stale_daily"])
+
     def test_off_does_nothing(self):
         self.assertEqual(self._run(False), (True, False, []))
 

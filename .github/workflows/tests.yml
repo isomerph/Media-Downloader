@@ -1,10 +1,10 @@
 name: Tests
 
+# Tests run only for a change pushed to unstable. A pull request from unstable to main carries those results, and
+# a release is built from code that has already passed them, so nothing re-runs them.
 on:
   push:
-    branches: ["**"]
-  pull_request:
-  workflow_call:
+    branches: [unstable]
 
 permissions:
   contents: read
@@ -77,12 +77,10 @@ jobs:
           retention-days: 14
 
   unittest-linux:
-    name: Unit tests (Linux, Python ${{ matrix.python }}, informational)
+    name: Unit tests (Linux, Python ${{ matrix.python }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # Windows is the target platform. Linux catches platform-independent Python and Qt problems early,
-    # but a failure here does not block a merge until it has been stable for a while.
-    continue-on-error: true
+    # Blocking, like Windows: a red Linux run means a real problem (the job has been green since 2026-12-19).
     strategy:
       fail-fast: false
       matrix:

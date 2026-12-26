@@ -18,6 +18,7 @@ from email.message import Message
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from core.downloads.engine_metrics import engine_metrics
 from core.processing.post_rules import unique_path  # noqa: F401  (the one implementation; re-exported for callers)
 from core.utils import (
     HOST_LIMITER,
@@ -32,8 +33,15 @@ from core.utils import (
 LOG = logging.getLogger("MediaDownloader")
 CHUNK = 64 * 1024
 MIN_SEGMENT = 1024 * 1024
+TAIL_PIECE = 256 * 1024  # smallest piece a slow last part is split into
+TAIL_SLOW_SECONDS = 1.5  # a running part that needs longer than this to finish may be split with an idle connection
 MAX_CONNECTIONS = 16
 STATE_SUFFIX, PART_SUFFIX = ".mdu", ".part"
+STATE_VERSION = 2  # version 1 (no "v" key) is still read
+MAX_STATE_BYTES = 1024 * 1024  # a resume file is untrusted input: refuse an absurd one before parsing it
+MAX_STATE_SEGMENTS = 4096
+TAIL_CHECK = 64 * 1024  # bytes compared again before resuming a file the server gave no validator for
+SAVE_INTERVAL = 3.0  # seconds between resume checkpoints; each one flushes the partial file to the disk
 _RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 
 
@@ -47,6 +55,59 @@ class Cancelled(DownloadError):
 
 class NoRangeSupport(DownloadError):
     pass
+
+
+class _Changed(DownloadError):
+    """The server's file is not the one the saved bytes came from (validator, size or range disagree)."""
+
+
+def _fsync_path(path: Path) -> None:
+    """Flush everything written to ``path`` (by any handle) to the disk. Opened for writing because Windows needs that."""
+    with open(path, "r+b", buffering=0) as fh:
+        os.fsync(fh.fileno())
+
+
+def _fsync_dir(folder: Path) -> None:
+    """Make a rename in ``folder`` durable where the system allows it (not on Windows). Never raises."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(str(folder), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _write_all(fh, data: bytes) -> None:
+    """``fh`` is unbuffered, so one write can be short; keep going until every byte is written."""
+    view = memoryview(data)
+    while view:
+        n = fh.write(view)
+        if not n:
+            raise OSError("The disk accepted no data")
+        view = view[n:]
+
+
+def _validator(probe: "Probe") -> str:
+    """The value for ``If-Range``: a strong ETag, else Last-Modified, else nothing. A weak ETag proves nothing byte-wise."""
+    etag = (probe.etag or "").strip()
+    if etag and not etag.upper().startswith("W/"):
+        return etag
+    return (probe.last_modified or "").strip()
+
+
+def _state_url(url: str) -> str:
+    """The link without sign-in details or query string (signed links carry secrets there)."""
+    p = urlparse(url)
+    host = p.hostname or ""
+    if p.port:
+        host += f":{p.port}"
+    return f"{p.scheme}://{host}{p.path}"
 
 
 @dataclass
@@ -165,10 +226,15 @@ def release_output(path: Path | None) -> None:
 
 
 class _Segment:
-    __slots__ = ("start", "end", "pos", "active")
+    __slots__ = ("start", "end", "pos", "active", "t0", "p0")
 
     def __init__(self, start: int, end: int, pos: int | None = None):
         self.start, self.end, self.pos, self.active = start, end, start if pos is None else pos, False
+        self.t0, self.p0 = 0.0, self.pos  # when this part was last handed to a connection, and where it stood
+
+    def rate(self, now: float) -> float:
+        """Bytes per second since a connection took this part (0 while it is too early to tell)."""
+        return (self.pos - self.p0) / (now - self.t0) if self.t0 and now - self.t0 >= 0.5 else 0.0
 
     @property
     def remaining(self) -> int:
@@ -241,13 +307,29 @@ class DirectDownloader:
         self._lock = threading.Lock()
         self._segments: list[_Segment] = []
         self._downloaded = 0
-        self._cap = self.connections  # lowered when the server pushes back
+        self._cap = self.connections  # lowered when the server pushes back, probed upward again after a quiet spell
+        self._flowing = 0  # connections that have an answer open and are delivering data right now
+        self._flow_peak = 0  # most connections delivering at once since the first refusal of a burst
+        self._refused_at = 0.0
+        self._last_response_end = 0.0  # when a connection last finished delivering an answer
+        self._burst_after_close = False  # the current refusal burst began right after a connection of ours closed
+        self._refusals = 0
+        self._ok_floor = 0  # most connections the server is known to have accepted at once
+        self._contradictions = 0
+        self._small: list[float] = []  # times of recent small refusal episodes
+        self._settling = False  # refusals seen; the cap is set from what the server accepted once the burst ends
+        self._last_lower = 0.0  # time of the last refusal that lowered the cap
+        self._regrow_at = 0.0  # when the cap may next be raised by one
+        self._regrow_wait = 10.0  # seconds to wait before probing; doubles after each refused probe (up to 120)
         self._active = 0
         self._spawn_backoff = 0.0  # seconds to wait before asking for more connections after a refusal
         self._next_spawn = 0.0
         self._peak = 0
         self._error: Exception | None = None
         self._no_range = False
+        self._if_range = ""  # validator sent with every ranged request; set once the file is probed
+        self._size: int | None = None
+        self._restarts = 0  # times the file changed on the server and the download began again
         self._speed_marks: list = []
         # How long a lost connection (sleep, Wi-Fi switch, router restart) is waited out before giving up.
         # 0 keeps the old behaviour: only the retry count matters.
@@ -260,6 +342,7 @@ class DirectDownloader:
         self._digest_nc = 0
         self._digest_tried = False
         self._refresh_lock = threading.Lock()
+        self._metrics_host = self.host  # hostname for engine metrics
 
     # ---- probing -------------------------------------------------------------------------------------------
     def _open(self, extra: dict[str, str] | None = None, method: str = "GET"):
@@ -368,9 +451,9 @@ class DirectDownloader:
                     )
             except urllib.error.HTTPError as exc:
                 exc.close()
-                raise DownloadError(f"The server answered HTTP {exc.code}")
+                raise DownloadError(f"The server answered HTTP {exc.code}") from exc
             except (urllib.error.URLError, OSError) as exc:
-                raise DownloadError(f"Could not reach the server: {exc}")
+                raise DownloadError(f"Could not reach the server: {exc}") from exc
         return info
 
     # ---- state file ----------------------------------------------------------------------------------------
@@ -379,26 +462,42 @@ class DirectDownloader:
             segs = [[s.start, s.end, s.pos] for s in self._segments]
         tmp = state_path.with_suffix(STATE_SUFFIX + ".tmp")
         try:
-            tmp.write_text(
-                json.dumps(
-                    {
-                        "url": self.url,
-                        "size": probe.size,
-                        "etag": probe.etag,
-                        "last_modified": probe.last_modified,
-                        "segments": segs,
-                    }
-                ),
-                encoding="utf-8",
-            )
+            # The snapshot above only counts bytes already handed to the system. Make them durable first, so the saved
+            # state never claims data that a crash or power cut could still lose.
+            _fsync_path(state_path.with_suffix(PART_SUFFIX))
+            payload = json.dumps(
+                {
+                    "v": STATE_VERSION,
+                    "url": _state_url(self.url),
+                    "size": probe.size,
+                    "etag": probe.etag,
+                    "last_modified": probe.last_modified,
+                    "segments": segs,
+                }
+            ).encode("utf-8")
+            with open(tmp, "wb") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
             os.replace(tmp, state_path)
+            _fsync_dir(state_path.parent)
         except OSError as exc:
             LOG.debug("Could not save resume state: %s", exc)
 
     @staticmethod
     def _load_state(state_path: Path, part: Path, probe: Probe) -> list[_Segment] | None:
         try:
+            if state_path.stat().st_size > MAX_STATE_BYTES:
+                return None
             st = json.loads(state_path.read_text(encoding="utf-8"))
+            if not isinstance(st, dict) or st.get("v", 1) not in range(1, STATE_VERSION + 1):
+                return None
+            raw = st["segments"]
+            if not isinstance(raw, list) or len(raw) > MAX_STATE_SEGMENTS:
+                return None
+            for row in raw:  # whole numbers only: no strings, floats or booleans from a hand-edited file
+                if not isinstance(row, list) or len(row) != 3 or any(type(x) is not int for x in row):
+                    return None
             if (
                 st["size"] != probe.size
                 or (st.get("etag") or "") != probe.etag
@@ -407,7 +506,7 @@ class DirectDownloader:
                 or part.stat().st_size != probe.size
             ):
                 return None
-            segs = [_Segment(int(a), int(b), int(c)) for a, b, c in st["segments"]]
+            segs = [_Segment(a, b, c) for a, b, c in raw]
             ok = all(0 <= s.start <= s.pos <= s.end <= probe.size for s in segs)
             ok = ok and sum(s.end - s.start for s in segs) == probe.size
             # The ranges must tile the file exactly: an overlap plus a gap has the right total but leaves bytes missing.
@@ -420,6 +519,25 @@ class DirectDownloader:
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
+    def _tail_matches(self, part: Path, segs: list[_Segment]) -> bool:
+        """For a file the server gave no validator for: fetch again the last bytes saved of the furthest-along part and
+        compare. False (start over) on any difference or any trouble reading them."""
+        seg = max(segs, key=lambda s: s.pos - s.start)
+        if seg.pos <= seg.start:
+            return True  # nothing saved yet, nothing to trust
+        first = max(seg.start, seg.pos - TAIL_CHECK)
+        try:
+            with self._open({"Range": f"bytes={first}-{seg.pos - 1}"}) as resp:
+                m = re.match(r"bytes\s+(\d+)-", resp.headers.get("Content-Range", ""))
+                if resp.status != 206 or not m or int(m.group(1)) != first:
+                    return False
+                fresh = resp.read(seg.pos - first)
+            with open(part, "rb") as fh:
+                fh.seek(first)
+                return fresh == fh.read(seg.pos - first) and len(fresh) == seg.pos - first
+        except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError):
+            return False
+
     # ---- segment bookkeeping -------------------------------------------------------------------------------
     def _plan(self, size: int) -> list[_Segment]:
         n = max(1, min(self.connections, size // self.min_segment or 1))
@@ -429,19 +547,33 @@ class DirectDownloader:
     def _claim(self) -> _Segment | None:
         """An idle segment, else half of the biggest running one (work stealing)."""
         with self._lock:
+            now = time.monotonic()
             for s in self._segments:
                 if not s.active and s.remaining > 0:
-                    s.active = True
+                    s.active, s.t0, s.p0 = True, now, s.pos
                     return s
             busiest = max((s for s in self._segments if s.active), key=lambda s: s.remaining, default=None)
-            if busiest and busiest.remaining >= 2 * self.min_segment:
+            if busiest is None:
+                return None
+            big = busiest.remaining >= 2 * self.min_segment
+            # The slow tail: a part that is small but would still take a long time at the speed it has shown is split
+            # with the idle connection, so the finish does not wait for one slow connection. No byte is fetched twice.
+            rate = busiest.rate(now)
+            slow = bool(rate) and busiest.remaining >= 2 * TAIL_PIECE and busiest.remaining / rate > TAIL_SLOW_SECONDS
+            if big or slow:
                 mid = busiest.pos + busiest.remaining // 2
                 new = _Segment(mid, busiest.end)
                 busiest.end = mid
-                new.active = True
+                new.active, new.t0, new.p0 = True, now, new.pos
                 self._segments.append(new)
+                engine_metrics.record(self._metrics_host, "tail_splits")
                 return new
         return None
+
+    def _tail_in_progress(self) -> bool:
+        """Parts are still being fetched, so an idle connection may yet get a share of a slow one."""
+        with self._lock:
+            return any(s.active and s.remaining > 2 * TAIL_PIECE for s in self._segments)
 
     # ---- workers ---------------------------------------------------------------------------------------------
     @staticmethod
@@ -466,7 +598,7 @@ class DirectDownloader:
         down_since: float | None = None
         trouble = 0
         try:
-            fh = open(part, "r+b")
+            fh = open(part, "r+b", buffering=0)  # unbuffered: a saved position must mean the bytes reached the system
         except OSError as exc:
             self._fail(DownloadError(f"Could not open the file: {exc}"))
             return
@@ -477,7 +609,11 @@ class DirectDownloader:
                         return
                 seg = self._claim()
                 if seg is None:
+                    if self._tail_in_progress() and self._error is None:
+                        time.sleep(0.1)  # wait: a running part may turn out to be slow enough to share
+                        continue
                     return
+                started_at = seg.pos
                 try:
                     self._fetch(seg, fh)
                     failures = 0
@@ -514,10 +650,16 @@ class DirectDownloader:
                         trouble += 1
                         self._sleep(min(15.0, max(self.backoff, 0.01) * 2 ** min(trouble, 5)))
                         continue
+                    made_progress = seg.pos > started_at and getattr(exc, "delay", None) is None
+                    if made_progress and not (isinstance(exc, _Retry) and exc.lower_cap):
+                        # The connection delivered data before it dropped: that is a dropped connection, not a failing
+                        # server. Count it as a fresh start and open the next one at once.
+                        failures = 0
+                        continue
                     failures += 1
+                    engine_metrics.record(self._metrics_host, "retries")
                     if isinstance(exc, _Retry) and exc.lower_cap:
-                        with self._lock:
-                            self._cap = max(1, min(self._cap, self._active) - 1)
+                        self._lower_cap()
                     if failures > self.retries:
                         self._fail(DownloadError(f"Too many failed attempts: {exc}"))
                         return
@@ -525,6 +667,61 @@ class DirectDownloader:
                 else:
                     with self._lock:
                         seg.active = False
+
+    def _lower_cap(self) -> None:
+        """A refusal (429/503) was seen. The cap is settled a moment later, in ``_settle_cap``, once the whole burst of
+        refusals is in: a download that opened 16 connections against a server that allows 4 gets 12 refusals at once,
+        and the right answer is 4 (what the server accepted), not 15 and not 1."""
+        with self._lock:
+            if not self._settling:
+                self._flow_peak = self._flowing  # connections the server had accepted when the burst began
+                self._refusals = 0
+                self._burst_after_close = time.monotonic() - self._last_response_end < 1.0
+            self._refusals += 1
+            self._refused_at = time.monotonic()
+            self._settling = True
+        engine_metrics.record(self._metrics_host, "cap_lowered")
+
+    def _settle_cap(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if not self._settling or now - self._refused_at < 0.5:
+                return
+            self._settling = False
+            if self._refusals >= 3:  # a real burst: the server accepted this many, so that is the limit
+                peak = self._flow_peak
+                if peak < self._ok_floor and self._burst_after_close:
+                    # Parts that end together reopen together while the server still counts the old connections: the
+                    # refusals say nothing about the limit. Never let them lower what the server is known to accept.
+                    peak = self._ok_floor
+                if peak < self._ok_floor:
+                    # Fewer than the server once accepted, and not just after our own connections closed: believe it
+                    # only when it happens again and again.
+                    self._contradictions += 1
+                    if self._contradictions >= 3:
+                        self._ok_floor, self._contradictions = max(1, peak), 0
+                else:
+                    self._ok_floor, self._contradictions = peak, 0
+                self._cap = max(1, min(self._cap, max(peak, self._ok_floor)))
+            else:
+                # One or two refusals can be a connection that was opened while another was still closing. Ignore them
+                # unless they keep coming, then take one connection off.
+                self._small = [t for t in self._small if now - t < 10.0] + [now]
+                if len(self._small) >= 3:
+                    self._cap, self._small = max(1, self._cap - 1), []
+            if now - self._last_lower > 2.0 and self._last_lower:  # a new episode: wait longer before the next probe
+                self._regrow_wait = min(120.0, self._regrow_wait * 2)
+            self._last_lower = now
+            self._regrow_at = now + self._regrow_wait
+
+    def _maybe_regrow_cap(self) -> None:
+        """After a quiet spell, allow one more connection and see whether the server still accepts it."""
+        now = time.monotonic()
+        with self._lock:
+            if self._cap < self.connections and self._last_lower and now >= self._regrow_at:
+                self._cap += 1
+                self._regrow_at = now + self._regrow_wait
+        engine_metrics.record(self._metrics_host, "cap_regrown")
 
     def _sleep(self, seconds: float) -> None:
         end = time.monotonic() + seconds
@@ -570,57 +767,81 @@ class DirectDownloader:
             return
         used = self.url
         try:
-            resp = self._open({"Range": f"bytes={seg.pos}-{seg.end - 1}"})
+            want_start, want_end = seg.pos, seg.end - 1  # the tail can be handed to another connection meanwhile
+            extra = {"Range": f"bytes={want_start}-{want_end}"}
+            if self._if_range:
+                extra["If-Range"] = self._if_range
+            resp = self._open(extra)
         except urllib.error.HTTPError as exc:
             code, retry_after = exc.code, exc.headers.get("Retry-After", "")
             exc.close()
             if code in (401, 403, 404, 410) and self._refresh(used):
-                raise _Retry("The link expired; using a fresh one")
+                raise _Retry("The link expired; using a fresh one") from exc
             if code in (429, 503):
-                self.host_limiter.penalize(self.host)
+                self.host_limiter.penalize(self.host, burst_window=2.0)
                 try:
                     delay = min(60.0, float(retry_after))
                 except ValueError:
                     delay = None
-                raise _Retry(f"HTTP {code}", lower_cap=True, delay=delay)
+                engine_metrics.record(self._metrics_host, "rate_limited")
+                raise _Retry(f"HTTP {code}", lower_cap=True, delay=delay) from exc
             if code == 416 and seg.remaining <= 0:
                 return
             if code >= 500:
-                raise _Retry(f"HTTP {code}")
-            raise DownloadError(f"The server answered HTTP {code}")
+                raise _Retry(f"HTTP {code}") from exc
+            raise DownloadError(f"The server answered HTTP {code}") from exc
         with resp:
             if resp.status != 206:
+                if self._if_range and resp.status == 200:
+                    # A server that honours Range answers 200 to a failed If-Range: the file is not the one the saved
+                    # bytes came from. Never mix them; the download starts again.
+                    raise _Changed("The file changed on the server")
                 raise NoRangeSupport()
-            m = re.match(r"bytes\s+(\d+)-", resp.headers.get("Content-Range", ""))
-            if not m or int(m.group(1)) != seg.pos:
+            m = re.match(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", resp.headers.get("Content-Range", ""))
+            if not m or int(m.group(1)) != want_start:
                 raise _Retry("Server returned a different range")
-            while not self.cancel.is_set():
+            if m.group(3) != "*" and self._size is not None and int(m.group(3)) != self._size:
+                raise _Changed("The file's size changed on the server")
+            if int(m.group(2)) != want_end:
+                raise _Retry("Server returned a different range")
+            with self._lock:
+                self._flowing += 1
+                self._flow_peak = max(self._flow_peak, self._flowing)
+            try:
+                self._read_segment(resp, seg, fh)
+            finally:
                 with self._lock:
-                    want = seg.end - seg.pos
-                if want <= 0:
-                    return  # another connection took over the tail
-                data = resp.read(min(CHUNK, want))
-                if not data:
-                    if seg.remaining > 0:
-                        raise _Retry("Connection closed early")
-                    return
-                self.limiter.wait(len(data), self.cancel)
-                with self._lock:
-                    n = min(len(data), seg.end - seg.pos)
-                    pos = seg.pos
-                if n <= 0:
-                    return
-                try:
-                    fh.seek(pos)
-                    fh.write(data[:n])
-                except OSError as exc:
-                    raise DownloadError(
-                        f"Could not write to the disk: {exc}. Check the free space and the folder."
-                    ) from exc
-                with self._lock:
-                    n = min(n, max(0, seg.end - seg.pos))  # the tail may have been handed to another connection
-                    seg.pos += n
-                    self._downloaded += n
+                    self._flowing -= 1
+                    self._last_response_end = time.monotonic()
+
+    def _read_segment(self, resp, seg: _Segment, fh) -> None:
+        while not self.cancel.is_set():
+            with self._lock:
+                want = seg.end - seg.pos
+            if want <= 0:
+                return  # another connection took over the tail
+            data = resp.read(min(CHUNK, want))
+            if not data:
+                if seg.remaining > 0:
+                    raise _Retry("Connection closed early")
+                return
+            self.limiter.wait(len(data), self.cancel)
+            with self._lock:
+                n = min(len(data), seg.end - seg.pos)
+                pos = seg.pos
+            if n <= 0:
+                return
+            try:
+                fh.seek(pos)
+                _write_all(fh, data[:n])
+            except OSError as exc:
+                raise DownloadError(
+                    f"Could not write to the disk: {exc}. Check the free space and the folder."
+                ) from exc
+            with self._lock:
+                n = min(n, max(0, seg.end - seg.pos))  # the tail may have been handed to another connection
+                seg.pos += n
+                self._downloaded += n
 
     # ---- single-stream fallback ---------------------------------------------------------------------------------
     def _single_stream(self, part: Path, probe: Probe) -> None:
@@ -642,7 +863,21 @@ class DirectDownloader:
     def run(self) -> Result:
         self._claimed: Path | None = None
         try:
-            return self._run()
+            while True:
+                try:
+                    return self._run()
+                except _Changed:
+                    # The saved bytes belong to another version of the file and were removed. Begin again with the new
+                    # validator; if the server still disagrees with itself (mirrors with different ETags), once more
+                    # without the If-Range check (size and Content-Range are still checked); then give up.
+                    release_output(self._claimed)
+                    self._claimed = None
+                    if self._restarts >= 2:
+                        raise DownloadError("The file keeps changing on the server") from None
+                    self._restarts += 1
+                    engine_metrics.record(self._metrics_host, "restarts_changed")
+                    self._error, self._no_range, self._downloaded = None, False, 0
+                    self._segments, self._cap = [], self.connections
         finally:
             release_output(self._claimed)
 
@@ -670,8 +905,12 @@ class DirectDownloader:
                 break
         resumed = False
         started = time.monotonic()
+        self._size = probe.size
+        self._if_range = "" if self._restarts >= 2 else _validator(probe)
         if probe.size and probe.ranges:
             segs = self._load_state(state_path, part, probe)
+            if segs is not None and not _validator(probe) and not self._tail_matches(part, segs):
+                segs = None  # no validator to trust and the bytes already saved no longer match the server's
             resumed = segs is not None
             if segs is None:
                 with open(part, "wb") as fh:
@@ -691,9 +930,14 @@ class DirectDownloader:
             if probe.size and probe.ranges:
                 self._save_state(state_path, probe)
             raise Cancelled("Download cancelled")
+        if isinstance(self._error, _Changed):
+            part.unlink(missing_ok=True)
+            state_path.unlink(missing_ok=True)
+            raise self._error
         if self._error is not None:
             if probe.size and probe.ranges:
                 self._save_state(state_path, probe)
+            engine_metrics.record(self._metrics_host, "failures")
             raise self._error
         size = part.stat().st_size
         if probe.size is not None and size != probe.size:
@@ -715,12 +959,16 @@ class DirectDownloader:
         if final.exists() and not self.overwrite:  # another download took this name while this one was running
             final = claimed = claim_free_file(final)  # reserved on the disk now, so nobody can pick it before the move
         try:
+            _fsync_path(part)
             os.replace(part, final)
         except OSError:
             if claimed is not None:
                 release_free_file(claimed)
             raise
+        _fsync_dir(final.parent)
         state_path.unlink(missing_ok=True)
+        engine_metrics.record(self._metrics_host, "downloads")
+        engine_metrics.record(self._metrics_host, "bytes", size)
         self._report("done", started, probe.size or size)
         return Result(final, size, digest, resumed, self._peak or 1)
 
@@ -765,8 +1013,10 @@ class DirectDownloader:
                 for _ in range(max(0, min(need, self._cap - len(alive)))):
                     spawn()
             time.sleep(0.1)
+            self._settle_cap()
+            self._maybe_regrow_cap()
             now = time.monotonic()
-            if now - last_save >= 1.0:
+            if now - last_save >= SAVE_INTERVAL:
                 self._save_state(state_path, probe)
                 last_save = now
             self._report("downloading", started, probe.size)
@@ -792,6 +1042,7 @@ class DirectDownloader:
         with self._lock:
             self._spawn_backoff = 0.0
             self._peak = max(self._peak, self._active)
+        engine_metrics.note_connections(self._metrics_host, self._peak)
         try:
             self._worker(part)
         finally:

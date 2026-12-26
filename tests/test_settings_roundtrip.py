@@ -44,6 +44,31 @@ class RoundTripTests(unittest.TestCase):
         self.assertEqual((once["media_type"], twice["media_type"]), ("audio", "audio"))
         self.assertEqual(twice["audio_format"], once["audio_format"])
 
+    def test_what_to_download_survives(self):
+        for scope in ("media", "subtitles", "thumbnail"):
+            once, twice = self._roundtrip(download_scope=scope)
+            self.assertEqual((once["download_scope"], twice["download_scope"]), (scope, scope))
+
+    def test_every_quality_preset_and_a_stale_value_survive(self):
+        from core.constants import VIDEO_QUALITY_PRESETS
+
+        for quality in VIDEO_QUALITY_PRESETS:
+            with self.subTest(quality=quality):
+                once, twice = self._roundtrip(preferred_quality=quality)
+                self.assertEqual(once["preferred_quality"], twice["preferred_quality"])
+        # A saved value that no longer exists (an old preset name) must not break the next save.
+        once, twice = self._roundtrip(preferred_quality="Gone preset")
+        self.assertEqual(once["preferred_quality"], twice["preferred_quality"])
+        self.assertTrue(twice["preferred_quality"])
+
+    def test_every_preference_the_panel_saves_is_a_known_setting(self):
+        from core.base import validate_settings
+
+        saved = OptionsPanel().current_settings_dict()
+        cleaned = validate_settings(dict(saved))
+        for key in saved:
+            self.assertIn(key, cleaned, f"{key} is saved by the panel but dropped by validate_settings")
+
 
 class CookieProfileTests(unittest.TestCase):
     @classmethod

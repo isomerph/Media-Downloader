@@ -19,6 +19,7 @@ _FIX_ACTIONS: dict[str, list[tuple[str, str]]] = {
     "disk": [("open_folder", "Open download folder")],
     "expired_url": [("open_url", "Open page in browser")],
     # Connection problems: the diagnostics screen tests the network, the proxy and the cookies in one go.
+    "host_not_found": [("diagnostics", "Test network and proxy")],
     "network": [("diagnostics", "Test network and proxy")],
     "timeout": [("diagnostics", "Test network and proxy")],
     "proxy": [("diagnostics", "Test network and proxy")],

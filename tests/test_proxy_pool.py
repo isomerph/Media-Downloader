@@ -114,31 +114,27 @@ class ManagerTests(unittest.TestCase):
 
     def test_each_download_takes_the_next_proxy(self):
         manager = self.manager()
-        first, second = {"options": {"proxy": "http://a:1"}}, {"options": {"proxy": "http://a:1"}}
-        manager._pick_pool_proxy(first)
-        manager._pick_pool_proxy(second)
+        first = {"url": "http://x.test/1", "options": {"proxy": "http://a:1"}}
+        second = {"url": "http://x.test/2", "options": {"proxy": "http://a:1"}}
+        manager._apply_route("i1", first)
+        manager._apply_route("i2", second)
         self.assertEqual([first["options"]["proxy"], second["options"]["proxy"]], ["http://a:1", "http://b:2"])
         self.assertEqual(second["_pool_proxy"], "http://b:2")
 
     def test_a_retry_after_a_proxy_failure_uses_another_proxy(self):
         manager = self.manager()
-        item = {"options": {"proxy": "http://a:1"}}
-        manager._pick_pool_proxy(item)
-        manager.proxy_pool.report_failure(item["_pool_proxy"])
-        manager._pick_pool_proxy(item)
+        item = {"url": "http://x.test/1", "options": {"proxy": "http://a:1"}}
+        manager._apply_route("i1", item)
+        manager._route_result(item, False, "proxy")
+        manager._apply_route("i1", item)
         self.assertEqual(item["options"]["proxy"], "http://b:2")
 
-    def test_items_without_a_pool_proxy_are_left_alone(self):
-        manager = self.manager()
-        for options in ({}, {"proxy": ""}, {"proxy": "http://other:9"}):
-            item = {"options": dict(options)}
-            manager._pick_pool_proxy(item)
-            self.assertEqual(item["options"], options)
-            self.assertNotIn("_pool_proxy", item)
-        manager.proxy_pool = None
-        item = {"options": {"proxy": "http://a:1"}}
-        manager._pick_pool_proxy(item)
-        self.assertNotIn("_pool_proxy", item)
+    def test_without_any_proxy_the_download_is_direct(self):
+        manager = QueueManager(scheduler=SynchronousScheduler())
+        item = {"url": "http://x.test/1", "options": {}}
+        manager._apply_route("i1", item)
+        self.assertNotIn("proxy", item["options"])
+        self.assertIsNone(item["_route"]["proxy"])
 
 
 if __name__ == "__main__":

@@ -98,7 +98,7 @@ def archive_set(path) -> ArchiveSet:
             return ArchiveSet(first or path, [found[k] for k in sorted(found)], True, False, f"part {gap or 1}")
         return ArchiveSet(first, [found[k] for k in sorted(found)], True, True)
 
-    for rx, ext_first in ((_NUMBERED, None),):
+    for rx, _ext_first in ((_NUMBERED, None),):
         m = rx.match(name)
         if m:
             base = m.group("base").lower()
@@ -407,11 +407,11 @@ def _run_tool(args: list[str], abort_event: Any, timeout: float = 3600.0, stdin_
             if abort_event is not None and abort_event.is_set():
                 proc.kill()
                 proc.communicate()
-                raise ArchiveError("Canceled.")
+                raise ArchiveError("Canceled.") from None
             if time.monotonic() > deadline:
                 proc.kill()
                 proc.communicate()
-                raise ArchiveError("The extractor ran too long.")
+                raise ArchiveError("The extractor ran too long.") from None
 
 
 def _classify_tool_failure(out: str) -> ArchiveError:
@@ -472,10 +472,21 @@ def _precheck_listing(seven: str, first: Path, target: Path, password: str, abor
     _check_budget(target, count, total)
 
 
+def _unrar_password(password: str) -> tuple[str, str | None]:
+    """The ``-p`` switch for ``unrar`` and what to type to it. ``-p`` with no value makes unrar ask for the password,
+    and when its input is a pipe it reads the answer from there (``GetPasswordText`` in the RAR source), so the
+    password is never on the command line, where any local user could read it in the process list.
+    ``-p-`` means "no password, never ask"."""
+    if not password:
+        return "-p-", None
+    return "-p", _typed(password.replace("\r", "").replace("\n", ""))
+
+
 def _precheck_unrar(unrar: str, first: Path, target: Path, password: str, abort_event) -> None:
     """The same listing check for ``unrar`` (``lt`` prints "Name:", "Type:" and "Size:" lines per entry)."""
-    args = [unrar, "lt", "-idq", f"-p{password}" if password else "-p-", "--", str(first)]
-    code, out = _run_tool(args, abort_event, timeout=300.0)
+    switch, typed = _unrar_password(password)
+    args = [unrar, "lt", "-idq", switch, "--", str(first)]
+    code, out = _run_tool(args, abort_event, timeout=300.0, stdin_text=typed)
     if code not in (0, 1):
         return _listing_failed(code, out)
     root = target.resolve()
@@ -511,13 +522,13 @@ def _extract_tool(first: Path, target: Path, password: str, abort_event, seven: 
         stdin_text = _typed(password)
     elif unrar and first.suffix.lower() == ".rar":
         _precheck_unrar(unrar, first, target, password, abort_event)
-        stdin_text = None  # unrar keeps -p<password>: it cannot be fed from a pipe on every system
+        switch, stdin_text = _unrar_password(password)  # typed to unrar, never on the command line
         args = [
             unrar,
             "x",
             "-y",
             "-idq",
-            f"-p{password}" if password else "-p-",
+            switch,
             "--",
             str(first),
             str(target) + os.sep,

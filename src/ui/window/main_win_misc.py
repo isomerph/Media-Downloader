@@ -14,6 +14,7 @@ from core.base import (
     save_settings,
     tr,
 )
+from core.system import suppressed
 from ui.window.controllers.misc import MiscController
 
 
@@ -122,7 +123,7 @@ class MiscMixin:
 
                 mark_session_clean()
             except Exception:  # noqa: BLE001
-                pass
+                suppressed.note()
         super().closeEvent(event)
 
         # With a tray icon present, _setup_tray calls

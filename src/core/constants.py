@@ -179,26 +179,12 @@ SUBSCRIPTIONS_PATH = APP_DATA_DIR / ".ytdlp_gui_subscriptions.json"
 URL_RULES_PATH = APP_DATA_DIR / ".ytdlp_gui_url_rules.json"
 
 
-DEFAULT_STALL_TIMEOUT_SECONDS = 90
-
-
-# Phase 5 items 1-2: bandwidth scheduling defaults. Both are
-# empty by default so no behavioural change until the user opts in.
-DEFAULT_BANDWIDTH_SCHEDULES: list = []
-
-
-DEFAULT_PER_SITE_SPEED_LIMITS: dict = {}
-
-
 # Phase 5 item 8: queue completion action. "none" is the safe
 # default so a fresh install never shuts down a machine unasked.
 COMPLETION_ACTIONS = ["none", "sleep", "shutdown"]
 
 
 DEFAULT_COMPLETION_ACTION = "none"
-
-
-DEFAULT_COMPLETION_ACTION_DELAY_SECONDS = 60
 
 
 # Phase 7 item 11: remote notification webhook. The user configures a
@@ -208,9 +194,6 @@ DEFAULT_COMPLETION_ACTION_DELAY_SECONDS = 60
 # Discord/Slack/Teams webhook URLs contain their own auth token, and a
 # file that leaks the URL lets anyone post messages as the user.
 WEBHOOK_EVENTS = ["per_download", "queue_complete", "queue_failed"]
-
-
-DEFAULT_WEBHOOK_EVENTS: list = []
 
 
 # Item 54: minimum dependency versions. Below these, yt-dlp / FFmpeg
@@ -434,7 +417,7 @@ APP_UPDATE_CHANNELS = ["Stable", "Beta"]
 APP_UPDATE_CHECK_INTERVAL_SECONDS = 86400
 
 
-VIDEO_QUALITY_PRESETS = ["Best", "2160p", "1440p", "1080p", "720p", "480p", "360p"]
+VIDEO_QUALITY_PRESETS = ["Best", "4320p", "2160p", "1440p", "1080p", "720p", "480p", "360p"]
 
 
 # Audio output formats. The value is what's stored in settings ("audio_format")
@@ -820,16 +803,15 @@ PRIORITY_RANK = {"High": 0, "Normal": 1, "Low": 2}
 
 
 # Auto-retry backoff for transient failures: each successive retry waits
-# twice as long as the previous one, capped at the max.
+# twice as long as the previous one.
 RETRY_BACKOFF_BASE_SECONDS = 2.0
-
-
-RETRY_BACKOFF_MAX_SECONDS = 60.0
 
 
 RETRY_CATEGORY_KEYS = {
     "network": "retry_network",
     "proxy": "retry_network",
+    # A name that does not resolve is retried like any network fault: with no connection at all the same message appears.
+    "host_not_found": "retry_network",
     "http": "retry_http",
     # rate_limit: HTTP 429 and its textual variants were given their
     # own category (see utils._CATEGORY_RULES) so the error banner can
@@ -917,6 +899,13 @@ THUMBNAIL_FORMAT_OPTIONS = ["Original", "JPG", "PNG"]
 #   "embed"    - attach as a soft track (MKV/MP4 only; ignored for audio)
 #   "burn_in"  - re-encode the video with subtitles permanently visible
 SUBTITLE_DELIVERY_MODES = ["sidecar", "embed", "burn_in"]
+
+# F34: what a job fetches. "media" is the normal download; "subtitles" and "thumbnail" save only that
+# file next to where the media would have gone (yt-dlp `skip_download`), with no media file at all.
+DOWNLOAD_SCOPES = ["media", "subtitles", "thumbnail"]
+
+# F33: the proxy policy choices ("auto" = a configured proxy is required, none means direct).
+PROXY_POLICIES = ["auto", "direct", "required", "prefer_direct", "prefer_proxy"]
 
 
 # SponsorBlock category presets -> yt-dlp sponsorblock_remove values.
@@ -1061,6 +1050,16 @@ ERROR_CATEGORIES = {
         "title": "Unsupported URL",
         "suggestion": "This site or URL format is not supported by yt-dlp.",
         "retryable": False,
+    },
+    "host_not_found": {
+        "patterns": ["failed to resolve", "name or service not known", "getaddrinfo failed"],
+        "icon": "\U0001f50d",
+        "title": "Site Not Found",
+        "suggestion": (
+            "No site was found at this address. Check the link for a typing mistake. "
+            "If other sites do not open either, check your internet connection."
+        ),
+        "retryable": True,
     },
     "network": {
         "patterns": ["network", "connection", "unreachable", "reset", "refused", "dns", "ssl", "certificate"],
@@ -1244,9 +1243,6 @@ ERROR_CATEGORIES = {
         "retryable": False,
     },
 }
-
-
-TRANSIENT_ERROR_TYPES = {"network", "http", "timeout", "extraction", "fragment", "postprocessing"}
 
 
 # L25: DownloadStatus (a str-based Enum) used to live here but was

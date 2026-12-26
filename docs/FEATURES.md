@@ -7,7 +7,7 @@ Everything Media Downloader Ultra can do, grouped by area. For a short overview 
 - Video with audio, video only, or audio only; resolutions from 360p to 2160p where offered.
 - Frame rate, video/audio codec, bitrate and container (MP4, MKV, WebM).
 - Extract audio to MP3, M4A, AAC, Opus, Vorbis, FLAC or WAV.
-- Subtitles: save beside the video, embed, or burn in.
+- Subtitles: save beside the video, embed, or burn in; or download only the subtitles (or only the thumbnail) without the video.
 - Embed metadata, thumbnails and chapters; save `.info.json`, descriptions and comments.
 - **File-size cap:** best quality that stays under a limit.
 - **One-click presets:** Podcast MP3, Music MP3 320, Phone-friendly MP4, Archive MKV and more.
@@ -94,6 +94,8 @@ Everything Media Downloader Ultra can do, grouped by area. For a short overview 
 
 ## 🛡️ Reliability, diagnostics and privacy
 
+- Audio language choice, several audio tracks in one file, quality up to 8K, HDR names in the format lists.
+- Proxy policy per site: direct only, proxy required (never falls back to direct), direct-then-proxy or proxy-then-direct, with per-site rules.
 - Diagnostics Center for internet, DNS, proxy, cookies and extractors, with repair hints.
 - One-click **redacted diagnostic bundle** for bug reports.
 - Database integrity check in Diagnostics; `--db-rebuild` rescues every readable row from a damaged database.
@@ -119,6 +121,6 @@ Everything Media Downloader Ultra can do, grouped by area. For a short overview 
 | **curl-cffi** | Browser impersonation for protected sites |
 | **FFmpeg / FFprobe** | Conversion, processing and inspection |
 | **aria2** *(optional)* | External download acceleration |
-| **Deno** *(optional)* | JavaScript runtime for some extractors |
+| **Deno** or **Node.js 20+** *(optional)* | JavaScript runtime for some extractors; Deno is preferred, Node.js is used when Deno is missing |
 
 </details>

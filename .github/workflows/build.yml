@@ -2,8 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: [unstable]
     paths:
       - "src/**"
       - "packaging/**"
@@ -108,8 +107,16 @@ jobs:
           Remove-Item $pfx
         shell: pwsh
 
+      # Files carry the version: MediaDownloaderUltra-v0.1.6-windows.zip
+      - name: Read the version
+        run: |
+          $v = (python .github/scripts/release_tools.py version).Trim()
+          if (-not $v) { exit 1 }
+          "MDU_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+        shell: pwsh
+
       - name: Zip the build
-        run: Compress-Archive -Path packaging/dist/MediaDownloaderUltra -DestinationPath MediaDownloaderUltra-windows.zip
+        run: Compress-Archive -Path packaging/dist/MediaDownloaderUltra -DestinationPath "MediaDownloaderUltra-v$($env:MDU_VERSION)-windows.zip"
         shell: pwsh
 
       # A portable copy is the same folder plus portable.flag: settings, history and logs then live in data/
@@ -125,7 +132,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # The data folder appears on first real use, not on --db-check, so only clean up if it exists.
           if (Test-Path "portable/MediaDownloaderUltra-portable/data") { Remove-Item -Recurse -Force portable/MediaDownloaderUltra-portable/data }
-          Compress-Archive -Path portable/MediaDownloaderUltra-portable -DestinationPath MediaDownloaderUltra-windows-portable.zip
+          Compress-Archive -Path portable/MediaDownloaderUltra-portable -DestinationPath "MediaDownloaderUltra-v$($env:MDU_VERSION)-windows-portable.zip"
         shell: pwsh
 
       - name: Upload the build
@@ -133,8 +140,8 @@ jobs:
         with:
           name: MediaDownloaderUltra-windows
           path: |
-            MediaDownloaderUltra-windows.zip
-            MediaDownloaderUltra-windows-portable.zip
+            MediaDownloaderUltra-v${{ env.MDU_VERSION }}-windows.zip
+            MediaDownloaderUltra-v${{ env.MDU_VERSION }}-windows-portable.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -175,13 +182,16 @@ jobs:
           HOME="$RUNNER_TEMP/home" "$dist/mdu-cli" --db-check
 
       - name: Pack the build
-        run: tar -C packaging/dist -czf MediaDownloaderUltra-linux-x86_64.tar.gz MediaDownloaderUltra
+        run: |
+          MDU_VERSION="$(python3 .github/scripts/release_tools.py version)"
+          echo "MDU_VERSION=$MDU_VERSION" >> "$GITHUB_ENV"
+          tar -C packaging/dist -czf "MediaDownloaderUltra-v${MDU_VERSION}-linux-x86_64.tar.gz" MediaDownloaderUltra
 
       - name: Upload the build
         uses: actions/upload-artifact@v7
         with:
           name: MediaDownloaderUltra-linux
-          path: MediaDownloaderUltra-linux-x86_64.tar.gz
+          path: MediaDownloaderUltra-v${{ env.MDU_VERSION }}-linux-x86_64.tar.gz
           if-no-files-found: error
           retention-days: 14
 
@@ -220,12 +230,15 @@ jobs:
           HOME="$RUNNER_TEMP/home" "$app/Contents/MacOS/mdu-cli" --db-check
 
       - name: Zip the app
-        run: ditto -c -k --keepParent packaging/dist/MediaDownloaderUltra.app MediaDownloaderUltra-macos-arm64.zip
+        run: |
+          MDU_VERSION="$(python3 .github/scripts/release_tools.py version)"
+          echo "MDU_VERSION=$MDU_VERSION" >> "$GITHUB_ENV"
+          ditto -c -k --keepParent packaging/dist/MediaDownloaderUltra.app "MediaDownloaderUltra-v${MDU_VERSION}-macos-arm64.zip"
 
       - name: Upload the build
         uses: actions/upload-artifact@v7
         with:
           name: MediaDownloaderUltra-macos
-          path: MediaDownloaderUltra-macos-arm64.zip
+          path: MediaDownloaderUltra-v${{ env.MDU_VERSION }}-macos-arm64.zip
           if-no-files-found: error
           retention-days: 14

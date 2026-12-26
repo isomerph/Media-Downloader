@@ -161,6 +161,14 @@ class ShellMixin:
 
         _torrent.hub().scan_rules_provider = self._scan_rules
         self.queue_manager.set_post_download_command_provider(lambda: self.settings.get("post_download_command", ""))
+        self.queue_manager.set_cloud_upload_provider(
+            lambda: (
+                bool(self.settings.get("cloud_upload_enabled")),
+                self.settings.get("cloud_remote", ""),
+                self.settings.get("cloud_upload_mode", "copy"),
+            )
+        )
+        self.queue_manager.set_cloud_site_folders_provider(lambda: self.settings.get("cloud_site_folders", ""))
         self.queue_manager.log.connect(self.log)
         self.queue_manager.notify.connect(self._show_notification)
         self.queue_manager.item_finished.connect(self._on_item_finished)
@@ -240,6 +248,8 @@ class ShellMixin:
         # Several proxies in the proxy box are used in turn (core.net.proxy_pool); keep the queue's pool in step with it.
         self.options_panel.proxy_edit.textChanged.connect(self._sync_proxy_pool)
         self.options_panel.proxy_edit.textChanged.connect(self._publish_default_proxy)
+        self.options_panel.proxy_policy_combo.currentIndexChanged.connect(self._sync_proxy_pool)
+        self.options_panel.proxy_rules_edit.textChanged.connect(self._sync_proxy_pool)
         self._publish_default_proxy()
         self._sync_proxy_pool()
         # Phase 5 item 8: separate handler for queue-complete so it can
@@ -346,6 +356,10 @@ class ShellMixin:
         self._restore_window_state()
         QTimer.singleShot(150, self._startup_dependency_check)
         QTimer.singleShot(4000, self._auto_clean_stale_partials)
+        # Optional "once a day while the app is open" repeat; the sweep itself checks the settings each time.
+        self._stale_clean_timer = QTimer(self)
+        self._stale_clean_timer.timeout.connect(self._auto_clean_stale_daily)
+        self._stale_clean_timer.start(24 * 3600 * 1000)
         QTimer.singleShot(300, self._check_saved_queue_state)
         QTimer.singleShot(2000, self._maybe_auto_check_ytdlp_update)
         QTimer.singleShot(2500, self._maybe_auto_check_app_update)

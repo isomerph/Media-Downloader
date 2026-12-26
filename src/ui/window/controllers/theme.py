@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 from core.base import (
     tr,
 )
+from core.system import suppressed
 from core.theme.system_theme import system_prefers_dark
 from ui.toolkit import kit as theme
 from ui.toolkit import kit as ui_kit
@@ -85,7 +86,7 @@ class ThemeController:
             else:
                 QApplication.instance().setLayoutDirection(Qt.LayoutDirectionAuto)
         except Exception:  # noqa: BLE001
-            pass
+            suppressed.note()
         self._w.appearance.end_fade(veil)
 
     def _toggle_theme(self) -> None:

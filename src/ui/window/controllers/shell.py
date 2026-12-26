@@ -15,6 +15,7 @@ from core.base import (
     logger,
     tr,
 )
+from core.system import suppressed
 from ui.toolkit.kit import _extract_urls_from_mime
 from ui.window.main_parts import _NAV_ITEMS
 from ui.window.main_support import DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE
@@ -171,6 +172,12 @@ class ShellController:
     def _sync_proxy_pool(self, *_args) -> None:
         """Build the proxy pool from the proxy box: two or more usable proxies make a pool, otherwise none."""
         from core.net.proxy_pool import ProxyPool
+
+        try:  # F33: the policy and the per-site rules travel with the proxy box
+            panel = self._w.options_panel
+            self._w._core_queue_manager.set_proxy_policy(panel.proxy_policy(), panel.proxy_rules())
+        except Exception:  # noqa: BLE001 - never let a typo in the rules break the window
+            suppressed.note("proxy policy sync")
 
         try:
             proxies = self._w.options_panel.proxy_list()

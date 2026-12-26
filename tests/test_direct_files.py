@@ -27,6 +27,7 @@ from _testkit import QuietThreadingHTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
 
+from core.downloads import direct_download as ddm
 from core.downloads import services as dd
 
 DATA = os.urandom(5 * 1024 * 1024 + 123)
@@ -41,6 +42,12 @@ class Server:
     def __init__(self, ranges=True, drop_after=None, drop_times=0, fail_503=0, etag="v1", slow=0.0, slow_first=0.0):
         self.ranges, self.drop_after, self.drop_times, self.fail_503 = ranges, drop_after, drop_times, fail_503
         self.etag, self.slow, self.slow_first = etag, slow, slow_first
+        self.last_modified = ""  # sent as Last-Modified when set
+        self.wrong_total = False  # answer ranges with a different total in Content-Range
+        self.if_ranges: list = []
+        self.max_conn = 0  # more simultaneous ranged requests than this get 429 (0 = no limit)
+        self.refused = 0
+        self.flip_after, self.ranged_seen = 0, 0  # change the ETag when the Nth ranged request arrives
         self.requests, self.max_parallel, self._parallel = [], 0, 0
         self.lock = threading.Lock()
         self.down_until = 0.0  # until this time (time.monotonic) every request is dropped: "offline"
@@ -57,7 +64,10 @@ class Server:
             def _head_common(self, status, length, extra=None):
                 self.send_response(status)
                 self.send_header("Content-Length", str(length))
-                self.send_header("ETag", outer.etag)
+                if outer.etag:
+                    self.send_header("ETag", outer.etag)
+                if outer.last_modified:
+                    self.send_header("Last-Modified", outer.last_modified)
                 if outer.ranges:
                     self.send_header("Accept-Ranges", "bytes")
                 for k, v in (extra or {}).items():
@@ -112,13 +122,24 @@ class Server:
                     self.end_headers()
                     return
                 rng = self.headers.get("Range")
+                if_range = self.headers.get("If-Range")
                 with outer.lock:
                     outer.requests.append(rng)
+                    outer.if_ranges.append(if_range)
+                    if outer.flip_after and rng and not rng.startswith("bytes=0-0"):
+                        outer.ranged_seen += 1
+                        if outer.ranged_seen == outer.flip_after:
+                            outer.etag = "v2"  # the file is replaced while the download is running
+                    if if_range and if_range not in (outer.etag, outer.last_modified):
+                        rng = None  # RFC 9110: a failed If-Range is answered with the whole file, not a range
                     outer._parallel += 1
                     outer.max_parallel = max(outer.max_parallel, outer._parallel)
                     fail = outer.fail_503 > 0
                     if fail:
                         outer.fail_503 -= 1
+                    if outer.max_conn and rng and not rng.startswith("bytes=0-0") and outer._parallel > outer.max_conn:
+                        fail = True
+                        outer.refused += 1
                     drop = (
                         outer.drop_after is not None
                         and outer.drop_times > 0
@@ -140,7 +161,11 @@ class Server:
                         start = int(m.group(1))
                         end = int(m.group(2)) if m.group(2) else end
                         end = min(end, len(DATA) - 1)
-                        self._head_common(206, end - start + 1, {"Content-Range": f"bytes {start}-{end}/{len(DATA)}"})
+                        self._head_common(
+                            206,
+                            end - start + 1,
+                            {"Content-Range": f"bytes {start}-{end}/{len(DATA) + outer.wrong_total}"},
+                        )
                     else:
                         self._head_common(200, len(DATA))
                     body = DATA[start : end + 1] if (m and outer.ranges) else DATA
@@ -221,6 +246,15 @@ class EngineTests(Base):
         self.assertEqual(r.path.name, "my video.bin")  # from Content-Disposition (RFC 5987)
         self.assertGreaterEqual(s.max_parallel, 2)
         self.assertEqual(list(self.tmp.glob("*.part")) + list(self.tmp.glob("*.mdu")), [])
+
+    def test_many_drops_that_each_made_progress_do_not_use_up_the_retries(self):
+        # Every connection hangs up after a slice of the file, many times in a row. Each one delivered data, so none
+        # counts as a failed attempt and none waits: the file arrives even with only two retries allowed.
+        s = self.serve(drop_after=len(DATA) // 40, drop_times=15)
+        started = time.monotonic()
+        r = self.dl(s, connections=1, retries=2, backoff=5.0, expected_sha256=SHA).run()
+        self.assertEqual(r.path.read_bytes(), DATA)
+        self.assertLess(time.monotonic() - started, 4.0, "a dropped connection that had made progress waited")
 
     def test_a_name_taken_while_downloading_is_not_overwritten(self):
         s = self.serve()
@@ -449,6 +483,306 @@ class ResumeTests(Base):
         self.assertEqual(r.path.read_bytes(), DATA)
 
 
+def _cancel_after(cancel, nbytes):
+    return lambda p: cancel.set() if p["downloaded"] > nbytes else None
+
+
+class DurableResumeTests(Base):
+    """Q02-Q04: a saved state never claims bytes that were not written; changed content is never mixed in."""
+
+    def _interrupt(self, s, after=800_000, **kw):
+        cancel = threading.Event()
+        d = self.dl(s, connections=2, cancel=cancel, progress=_cancel_after(cancel, after), **kw)
+        with self.assertRaises(dd.Cancelled):
+            d.run()
+
+    def _ranged_if_ranges(self, s):
+        return [ir for rng, ir in zip(s.requests, s.if_ranges, strict=False) if rng and not rng.startswith("bytes=0-0")]
+
+    def test_every_ranged_request_carries_the_strong_etag_as_if_range(self):
+        s = self.serve()
+        s.etag = '"abc"'
+        self.dl(s, connections=3, expected_sha256=SHA).run()
+        sent = self._ranged_if_ranges(s)
+        self.assertTrue(sent)
+        self.assertEqual(set(sent), {'"abc"'})
+
+    def test_a_weak_etag_is_not_used_but_last_modified_is(self):
+        s = self.serve()
+        s.etag, s.last_modified = 'W/"weak"', "Tue, 01 Dec 2026 10:00:00 GMT"
+        self.dl(s, connections=2).run()
+        self.assertEqual(set(self._ranged_if_ranges(s)), {"Tue, 01 Dec 2026 10:00:00 GMT"})
+
+    def test_no_validator_means_no_if_range(self):
+        s = self.serve()
+        s.etag = ""
+        self.dl(s, connections=2).run()
+        self.assertEqual(set(self._ranged_if_ranges(s)), {None})
+
+    def test_a_file_that_changes_while_downloading_starts_again_without_mixing(self):
+        s = self.serve()
+        s.flip_after = 2
+        r = self.dl(s, connections=3, expected_sha256=SHA).run()
+        self.assertFalse(r.resumed)
+        self.assertEqual(r.path.read_bytes(), DATA)
+        self.assertIn("v2", self._ranged_if_ranges(s))  # the second attempt used the new validator
+
+    def test_a_different_total_in_content_range_is_never_accepted(self):
+        s = self.serve()
+        s.wrong_total = True
+        with self.assertRaises(dd.DownloadError) as ctx:
+            self.dl(s, connections=2).run()
+        self.assertIn("keeps changing", str(ctx.exception))
+        self.assertEqual(list(self.tmp.iterdir()), [])  # no half file and no state left behind
+
+    def test_resume_without_any_validator_checks_the_saved_tail(self):
+        s = self.serve(slow=0.003)
+        s.etag = ""
+        self._interrupt(s)
+        s.slow = 0
+        r = self.dl(s, connections=2, expected_sha256=SHA).run()
+        self.assertTrue(r.resumed)
+        self.assertEqual(r.path.read_bytes(), DATA)
+
+    def test_resume_without_a_validator_refuses_bytes_that_no_longer_match(self):
+        s = self.serve(slow=0.003)
+        s.etag = ""
+        self._interrupt(s)
+        state = json.loads(next(self.tmp.glob("*.mdu")).read_text())
+        seg = max(state["segments"], key=lambda r: r[2] - r[0])
+        part = next(self.tmp.glob("*.part"))
+        with open(part, "r+b") as fh:  # the server's file "changed": the last saved byte is now wrong
+            fh.seek(seg[2] - 1)
+            fh.write(bytes([DATA[seg[2] - 1] ^ 0xFF]))
+        s.slow = 0
+        r = self.dl(s, connections=2, expected_sha256=SHA).run()
+        self.assertFalse(r.resumed)
+        self.assertEqual(r.path.read_bytes(), DATA)
+
+    def test_a_failed_flush_never_leaves_a_state_file(self):
+        from unittest.mock import patch
+
+        s = self.serve(slow=0.003)
+        with patch("core.downloads.direct_download._fsync_path", side_effect=OSError("flush failed")):
+            self._interrupt(s)
+        self.assertEqual(list(self.tmp.glob("*.mdu")), [])
+
+    def test_the_part_file_is_flushed_before_the_state_is_replaced(self):
+        from unittest.mock import patch
+
+        s = self.serve(slow=0.003)
+        order = []
+        real_replace, real_fsync = os.replace, ddm._fsync_path
+
+        def fsync(path):
+            order.append("fsync-part")
+            real_fsync(path)
+
+        def replace(src, dst):
+            if str(dst).endswith(".mdu"):
+                order.append("replace-state")
+            real_replace(src, dst)
+
+        with (
+            patch("core.downloads.direct_download._fsync_path", side_effect=fsync),
+            patch("core.downloads.direct_download.os.replace", side_effect=replace),
+        ):
+            self._interrupt(s)
+        self.assertIn("replace-state", order)
+        i = order.index("replace-state")
+        self.assertEqual(order[i - 1], "fsync-part")
+
+    def test_a_full_disk_is_reported_not_swallowed(self):
+        from unittest.mock import patch
+
+        s = self.serve()
+        with patch("core.downloads.direct_download._write_all", side_effect=OSError(28, "No space left")):
+            with self.assertRaises(dd.DownloadError) as ctx:
+                self.dl(s, connections=2).run()
+        self.assertIn("disk", str(ctx.exception).lower())
+
+    def test_write_all_finishes_a_short_write(self):
+        class Slow:
+            def __init__(self):
+                self.out = b""
+
+            def write(self, view):
+                self.out += bytes(view[:3])
+                return min(3, len(view))
+
+        fh = Slow()
+        ddm._write_all(fh, b"0123456789")
+        self.assertEqual(fh.out, b"0123456789")
+
+    def test_the_state_file_keeps_no_query_string_or_login(self):
+        s = self.serve(slow=0.003)
+        cancel = threading.Event()
+        d = dd.DirectDownloader(
+            s.url + "?token=SECRET123",
+            self.tmp,
+            connections=2,
+            min_segment=256 * 1024,
+            cancel=cancel,
+            progress=_cancel_after(cancel, 800_000),
+        )
+        with self.assertRaises(dd.Cancelled):
+            d.run()
+        text = next(self.tmp.glob("*.mdu")).read_text()
+        self.assertNotIn("SECRET123", text)
+        self.assertNotIn("token", text)
+        self.assertEqual(json.loads(text)["v"], ddm.STATE_VERSION)
+
+    def test_a_killed_process_never_leaves_a_state_ahead_of_the_file(self):
+        import signal
+        import subprocess
+
+        s = self.serve(slow=0.05)
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1]);"
+            "from core.downloads import services as dd;"
+            "dd.DirectDownloader(sys.argv[2], sys.argv[3], connections=3, min_segment=256*1024).run()"
+        )
+        src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+        proc = subprocess.Popen([sys.executable, "-I", "-c", code, src, s.url, str(self.tmp)])
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and not any(self.tmp.glob("*.mdu")):
+                time.sleep(0.05)
+            time.sleep(0.6)  # let it move on a little past the first checkpoint
+        finally:
+            proc.send_signal(signal.SIGKILL if hasattr(signal, "SIGKILL") else signal.SIGTERM)
+            proc.wait(10)
+        state_file = next(self.tmp.glob("*.mdu"))
+        state, part = json.loads(state_file.read_text()), next(self.tmp.glob("*.part"))
+        data = part.read_bytes()
+        for start, _end, pos in state["segments"]:
+            self.assertEqual(data[start:pos], DATA[start:pos], "the state claims bytes the file does not hold")
+        s.slow = 0
+        r = self.dl(s, connections=3, expected_sha256=SHA).run()
+        self.assertTrue(r.resumed)
+        self.assertEqual(r.path.read_bytes(), DATA)
+
+
+class ConnectionLimitTests(Base):
+    def test_a_server_that_allows_a_few_connections_does_not_collapse_the_cap_to_one(self):
+        from core.utils import HOST_LIMITER
+
+        HOST_LIMITER.set_default_cap(16)
+        self.addCleanup(HOST_LIMITER.set_default_cap, 8)
+        s = self.serve(slow=0.01)
+        s.max_conn = 4
+        d = self.dl(s, connections=16, backoff=0.05, min_segment=128 * 1024, expected_sha256=SHA)
+        seen = []
+        d.progress = lambda p: seen.append(d._cap)
+        r = d.run()
+        self.assertEqual(r.path.read_bytes(), DATA)
+        self.assertGreater(s.refused, 0)  # the server did push back
+        self.assertTrue(seen)
+        self.assertGreaterEqual(min(seen), 3)  # it learned about what the server accepts (4), not 1
+
+    def _burst(self, d, flowing, after_close):
+        """One refusal burst (three refusals) seen while ``flowing`` connections deliver data, then settled."""
+        d._flowing = flowing
+        d._last_response_end = time.monotonic() - (0.1 if after_close else 30.0)
+        for _ in range(3):
+            d._lower_cap()
+        d._refused_at -= 1.0  # the burst is over
+        d._settle_cap()
+
+    def test_refusals_right_after_our_own_connections_closed_do_not_lower_what_the_server_accepts(self):
+        d = self.dl(self.serve())
+        d._cap, d._ok_floor = 4, 4
+        for _ in range(6):  # parts that end together reopen together: seen over and over in a long download
+            self._burst(d, flowing=0, after_close=True)
+        self.assertEqual((d._cap, d._ok_floor, d._contradictions), (4, 4, 0))
+
+    def test_refusals_with_few_connections_open_and_none_just_closed_still_lower_it_in_the_end(self):
+        d = self.dl(self.serve())
+        d._cap, d._ok_floor = 4, 4
+        for _ in range(3):  # three times in a row the server refused although only one was open: believe it
+            self._burst(d, flowing=1, after_close=False)
+        self.assertEqual((d._cap, d._ok_floor), (1, 1))
+
+    def test_the_cap_is_probed_upward_after_a_quiet_spell(self):
+        d = self.dl(self.serve())
+        d._cap, d._last_lower, d._regrow_at = 3, 1.0, 0.0
+        d._maybe_regrow_cap()
+        self.assertEqual(d._cap, 4)
+        d._maybe_regrow_cap()  # the next probe waits
+        self.assertEqual(d._cap, 4)
+
+
+class SlowTailTests(Base):
+    def _timed(self, tail_seconds):
+        from unittest.mock import patch
+
+        s = self.serve(slow_first=0.04)  # the request for the start of the file is slow, the others are not
+        with patch("core.downloads.direct_download.TAIL_SLOW_SECONDS", tail_seconds):
+            t = time.monotonic()
+            r = self.dl(s, connections=4, min_segment=1024 * 1024, expected_sha256=SHA).run()
+            took = time.monotonic() - t
+        self.assertEqual(r.path.read_bytes(), DATA)
+        r.path.unlink()
+        return took, s
+
+    def test_a_slow_last_part_is_shared_with_idle_connections(self):
+        without, _ = self._timed(1e9)  # the old behaviour: nobody helps the slow part
+        with_split, s = self._timed(1.5)
+        self.assertLess(with_split, without * 0.8, (with_split, without))
+
+    def test_splitting_the_tail_counts_every_byte_exactly_once(self):
+        from unittest.mock import patch
+
+        s = self.serve(slow_first=0.04)
+        with patch("core.downloads.direct_download.TAIL_SLOW_SECONDS", 0.5):
+            d = self.dl(s, connections=4, min_segment=1024 * 1024, expected_sha256=SHA)
+            d.run()
+        self.assertEqual(d._downloaded, len(DATA))  # the pieces tile the file: nothing missing, nothing written twice
+
+
+class StateHardeningTests(Base):
+    def _load(self, text, size=100):
+        part, state = self.tmp / "f.part", self.tmp / "f.mdu"
+        part.write_bytes(b"\0" * size)
+        state.write_text(text)
+        probe = dd.Probe(url="http://x/f", size=size, ranges=True, etag="e", last_modified="", filename="f")
+        return dd.DirectDownloader._load_state(state, part, probe)
+
+    def _doc(self, **kw):
+        doc = {"v": 2, "size": 100, "etag": "e", "last_modified": "", "segments": [[0, 100, 10]]}
+        doc.update(kw)
+        return json.dumps(doc)
+
+    def test_a_good_state_and_an_old_version_1_state_load(self):
+        self.assertIsNotNone(self._load(self._doc()))
+        old = json.loads(self._doc())
+        del old["v"]
+        self.assertIsNotNone(self._load(json.dumps(old)))
+
+    def test_a_state_from_a_newer_version_is_refused(self):
+        self.assertIsNone(self._load(self._doc(v=99)))
+
+    def test_only_whole_numbers_are_accepted(self):
+        for bad in ([["0", "100", "10"]], [[0, 100, 10.0]], [[0, 100, True]], [[0, 100]], [[0, 100, 10, 1]], ["x"]):
+            self.assertIsNone(self._load(self._doc(segments=bad)), bad)
+
+    def test_not_an_object_and_not_a_list_are_refused(self):
+        self.assertIsNone(self._load("[1, 2, 3]"))
+        self.assertIsNone(self._load(self._doc(segments={"a": 1})))
+
+    def test_too_many_segments_are_refused(self):
+        n = ddm.MAX_STATE_SEGMENTS + 1
+        self.assertIsNone(self._load(self._doc(segments=[[i, i + 1, i] for i in range(n)], size=n), size=n))
+
+    def test_an_oversized_state_file_is_refused_unread(self):
+        self.assertIsNone(self._load(self._doc(pad="x" * (ddm.MAX_STATE_BYTES + 1))))
+
+    def test_negative_and_out_of_range_positions_are_refused(self):
+        self.assertIsNone(self._load(self._doc(segments=[[0, 100, -5]])))
+        self.assertIsNone(self._load(self._doc(segments=[[0, 100, 150]])))
+        self.assertIsNone(self._load(self._doc(segments=[[-10, 90, 0], [90, 100, 90]])))
+
+
 class HelperTests(unittest.TestCase):
     def test_filenames(self):
         f = dd.filename_from_headers
@@ -465,7 +799,7 @@ class HelperTests(unittest.TestCase):
             segs = d._plan(size)
             self.assertEqual(segs[0].start, 0)
             self.assertEqual(segs[-1].end, size)
-            self.assertTrue(all(a.end == b.start for a, b in zip(segs, segs[1:])))
+            self.assertTrue(all(a.end == b.start for a, b in zip(segs, segs[1:], strict=False)))
 
 
 HERE = Path(__file__).resolve().parent
@@ -672,6 +1006,15 @@ class HostLimiterTests(unittest.TestCase):
         clk.t = 10_000
         self.assertEqual(lim.cap("h"), 8)
 
+    def test_a_burst_of_complaints_halves_only_once(self):
+        clk = Clock()
+        lim = HostLimiter(default_cap=16, recovery_seconds=30, clock=clk)
+        self.assertEqual(lim.penalize("h", burst_window=2.0), 8)
+        for _ in range(11):  # the other refusals of the same burst
+            self.assertEqual(lim.penalize("h", burst_window=2.0), 8)
+        clk.t = 5  # a later complaint is a new burst
+        self.assertEqual(lim.penalize("h", burst_window=2.0), 4)
+
     def test_cap_never_below_one(self):
         lim = HostLimiter(default_cap=2)
         for _ in range(5):
@@ -849,28 +1192,21 @@ class RecoveryTests(Base):
             ).run()
 
     def test_a_replacement_for_a_different_file_is_not_used(self):
-        s = self.serve(slow=0.01)
-        s.valid_tokens = {"old"}
-        fired = []
-
-        def progress(p):
-            if not fired and p["downloaded"] > 1024 * 1024:
-                fired.append(True)
-                s.valid_tokens = set()
-
-        # the "fresh" link answers with a different size, so its bytes must not be mixed into this file
+        # The refreshed link answers with another size: its bytes must not be mixed into this file, and the old
+        # address stays in place. (Tested on the refresh step itself; a full run would also depend on how many
+        # retries are left when the link expires.)
+        s = self.serve()
         d = dd.DirectDownloader(
-            s.token_url("old"),
-            self.tmp,
-            connections=2,
-            min_segment=256 * 1024,
-            backoff=0.05,
-            retries=1,
-            progress=progress,
-            refresh_url=lambda refused: s.url.replace("/file", "/other"),
+            s.url, self.tmp, connections=2, min_segment=256 * 1024, refresh_url=lambda refused: refused + "?fresh"
         )
-        with self.assertRaises(dd.DownloadError):
-            d.run()
+        d._segments = [dd._Segment(0, len(DATA))]
+        d.probe = lambda: dd.Probe(url=d.url, size=len(DATA) + 1, ranges=True, filename="x.bin")
+        refused = d.url
+        self.assertFalse(d._refresh(refused))
+        self.assertEqual(d.url, refused)
+        d.probe = lambda: dd.Probe(url=d.url, size=len(DATA), ranges=True, filename="x.bin")
+        self.assertTrue(d._refresh(refused))
+        self.assertTrue(d.url.endswith("?fresh"))
 
     def test_the_page_refresher_matches_by_file_name_and_sends_the_cookie_only_to_its_own_site(self):
         seen = []

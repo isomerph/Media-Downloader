@@ -17,6 +17,7 @@ from core.base import (
     tr,
 )
 from core.downloads.services import heavy_pool, run_in_background
+from core.system import suppressed
 from core.utils import categorize_error
 
 # One full-decode check at a time: several at once saturate every core for as long as the longest one takes.
@@ -52,6 +53,9 @@ def _container_label(item: dict) -> str:
     download - yt-dlp reports the actual output path after merging,
     remuxing, and conversion. Failures have no file_path, so we fall
     back to whatever the container option said, then to "Unknown"."""
+    options = item.get("options") or {}
+    if options.get("skip_download") and item.get("saved_files"):
+        return "Subtitles" if options.get("writesubtitles") else "Thumbnail"
     path = item.get("file_path") or ""
     ext = Path(path).suffix.lstrip(".").upper()
     if ext:
@@ -182,6 +186,21 @@ class CompletionPipeline:
         if item.pop("_restart_requested", False):
             self._m._restart_item_now(item_id)
             return
+
+        if success and (item.get("options") or {}).get("skip_download"):
+            # F34: no media file was asked for. Done only if a subtitle or picture file really landed.
+            if not item.get("saved_files"):
+                success = False
+                error_message = (
+                    tr("Nothing was saved: no subtitles were found for the chosen languages.", "QueueManager")
+                    if (item.get("options") or {}).get("writesubtitles")
+                    else tr("Nothing was saved: the site offers no thumbnail for this link.", "QueueManager")
+                )
+            else:
+                item["verification_status"] = "skipped"
+                item["verification_error"] = tr("No media file was requested.", "QueueManager")
+                self._complete_download(item_id, success, error_message, canceled, duration)
+                return
 
         if success and item.get("file_path") and not item.pop("_verification_finished", False):
             from core.processing.media import should_auto_verify
@@ -376,7 +395,7 @@ class CompletionPipeline:
             try:
                 return self._m.scan_rules_provider()
             except Exception:  # noqa: BLE001 - never let a settings read block a download finishing
-                pass
+                suppressed.note()
         return self._m.scan_rules
 
     def _start_virus_scan(self, item_id: str, item: dict, error_message: str, canceled: bool, duration: float) -> bool:
@@ -462,7 +481,7 @@ class CompletionPipeline:
             try:
                 return self._m.verification_rules_provider()
             except Exception:  # noqa: BLE001 - never let a settings read block a download finishing
-                pass
+                suppressed.note()
         return self._m.verification_rules
 
     def _on_verification_error(self, item_id: str, duration: float, message: str) -> None:
@@ -524,8 +543,7 @@ class CompletionPipeline:
 
         try:
             if success:
-                if self._m.proxy_pool is not None:
-                    self._m.proxy_pool.report_success(item.get("_pool_proxy"))
+                self._m._route_result(item, True)
                 item["status"] = "Done"
                 item["percentage"] = 100
                 item["speed"] = None
@@ -584,6 +602,7 @@ class CompletionPipeline:
                             "status": "Completed",
                             "folder": item.get("folder", ""),
                             "file_path": item.get("file_path"),
+                            "saved_files": list(item.get("saved_files") or []),
                             "url": item["url"],
                             "video_id": item.get("video_id"),
                             "file_sha256": item.get("file_sha256"),
@@ -725,9 +744,8 @@ class CompletionPipeline:
                     f"{error_info['icon']} {error_info['title']}: {error_message}"
                 )
 
-                if error_info["category"] == "proxy" and self._m.proxy_pool is not None:
-                    # Set this proxy aside for a while; the retry (or the next download) uses another one.
-                    self._m.proxy_pool.report_failure(item.get("_pool_proxy"))
+                # Set a failed proxy aside for a while and let the policy plan the next attempt (F33).
+                self._m._route_result(item, False, error_info["category"])
 
                 attempt = item.get("retry_count", 0) + 1
                 item["retry_count"] = attempt
@@ -912,23 +930,88 @@ class CompletionPipeline:
         self._maybe_run_post_download_command(item)
 
     def _maybe_run_post_download_command(self, item: dict) -> None:
+        """Run the post-download command (if any), then the optional cloud upload, in that order."""
+        if not self._start_post_download_command(item):
+            self._maybe_upload_to_cloud(item)
+
+    def _maybe_upload_to_cloud(self, item: dict) -> None:
+        """Send the finished file to the rclone destination chosen in Settings, in the background. Does nothing
+        unless that is switched on. Only reached for non-private items, like the command above."""
+        provider = self._m.cloud_upload_provider
+        if provider is None:
+            return
+        try:
+            enabled, destination, mode = provider()
+        except Exception as e:  # noqa: BLE001
+            self._m.log.emit(f"Cloud upload settings could not be read: {e}")
+            return
+        file_path = item.get("file_path")
+        if not enabled or not destination or not file_path or self._m._shutting_down:
+            return
+        title = item.get("title", "")
+        from core.system.rclone import parse_site_folders, site_destination, upload_file
+
+        folders_provider = self._m.cloud_site_folders_provider
+        if folders_provider is not None:
+            try:
+                host = item.get("domain") or item.get("website") or ""
+                destination = site_destination(destination, host, parse_site_folders(folders_provider() or ""))
+            except Exception as e:  # noqa: BLE001
+                self._m.log.emit(f"Cloud folders per site could not be read: {e}")
+        self._m.log.emit(f"Uploading {title!r} to {destination}")
+        self._set_cloud_state(item, "uploading", f"Uploading to {destination}")
+
+        run_in_background(
+            upload_file,
+            file_path,
+            destination,
+            mode,
+            on_done=lambda result, t=title, d=destination, it=item: self._on_cloud_upload_done(t, d, result, it),
+            pool=heavy_pool,
+            scheduler=self._m.scheduler,
+        )
+
+    def _set_cloud_state(self, item: dict, state: str, text: str) -> None:
+        """Show the upload's state on the queue entry and in its timeline."""
+        item["cloud_state"] = state
+        item_id = next((k for k, v in self._m.queue_items.items() if v is item), None)
+        if item_id is not None:
+            self._m._note(item_id, "note", text)
+            self._m.item_changed.emit(item_id)
+
+    def _on_cloud_upload_done(self, title: str, destination: str, result, item: dict | None = None) -> None:
+        ok, message = result
+        if item is not None:
+            self._set_cloud_state(
+                item,
+                "uploaded" if ok else "failed",
+                f"Upload to {destination} " + ("finished" if ok else f"failed: {message}"),
+            )
+        if ok:
+            self._m.log.emit(f"Uploaded {title!r} to {destination}.")
+        else:
+            self._m.log.emit(f"Cloud upload failed for {title!r}: {message}")
+            self._m.notify.emit("Cloud upload failed", f"{title}: {message}", False)
+
+    def _start_post_download_command(self, item: dict) -> bool:
+        """Start the command in the background. False when there is nothing to run, so the caller goes on."""
         """M27.2: run the user-configured post-download command (if any)
         on a completed file. Called only from the success branch of
         _complete_download, only for non-private items. Runs in the
         background so a long-running command can't freeze the GUI."""
         provider = self._m.post_download_command_provider
         if provider is None:
-            return
+            return False
         try:
             command = (provider() or "").strip()
         except Exception as e:  # noqa: BLE001
             self._m.log.emit(f"Post-download command provider failed: {e}")
-            return
+            return False
         if not command:
-            return
+            return False
         file_path = item.get("file_path")
         if not file_path:
-            return
+            return False
         title = item.get("title", "")
         self._m.log.emit(f"Running post-download command for {title!r}")
         from core.utils import run_post_download_command
@@ -938,14 +1021,17 @@ class CompletionPipeline:
             command,
             file_path,
             60.0,
-            on_done=lambda result, t=title: self._on_post_download_command_done(t, result),
+            on_done=lambda result, t=title, it=item: self._on_post_download_command_done(t, result, it),
             pool=heavy_pool,
             scheduler=self._m.scheduler,  # the log line is written on the event thread, like the rest
         )
+        return True
 
-    def _on_post_download_command_done(self, title: str, result) -> None:
+    def _on_post_download_command_done(self, title: str, result, item: dict | None = None) -> None:
         ok, message = result
         if ok:
             self._m.log.emit(f"Post-download command completed for {title!r}.")
         else:
             self._m.log.emit(f"Post-download command failed for {title!r}: {message}")
+        if item is not None:
+            self._maybe_upload_to_cloud(item)

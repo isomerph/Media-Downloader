@@ -28,6 +28,7 @@ from core.downloads.services import (
     release_free_file,
     safe_filename,
 )
+from core.system import suppressed
 
 FTP_SCHEMES = ("ftp", "ftps")
 BLOCK = 64 * 1024
@@ -143,7 +144,7 @@ class FtpDownloader:
             try:
                 ftp.close()
             except Exception:  # noqa: BLE001
-                pass
+                suppressed.note()
 
     def _report(self, state: str, started: float, total: int | None) -> None:
         if not self.progress:
@@ -165,7 +166,7 @@ class FtpDownloader:
                 }
             )
         except Exception:  # noqa: BLE001
-            pass
+            suppressed.note()
 
     # -- run ----------------------------------------------------------------------------------------------------
     def run(self) -> Result:

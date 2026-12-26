@@ -340,10 +340,14 @@ def _pick_release_asset(assets: list, tag: str | None = None) -> dict | None:
     def name_of(asset: dict) -> str:
         return str(asset.get("name", "")).lower()
 
-    # Pass 1: platform-specific match.
-    for asset in zips:
-        if any(fragment in name_of(asset) for fragment in own_fragments):
+    # Pass 1: platform-specific match. The portable copy is for people who keep it in a folder of their own; the
+    # updater replaces the installed program, so it takes the regular package first.
+    own = [asset for asset in zips if any(fragment in name_of(asset) for fragment in own_fragments)]
+    for asset in own:
+        if "portable" not in name_of(asset):
             return asset
+    if own:
+        return own[0]
 
     # Pass 2: generic - nothing tells us it's for another platform.
     for asset in zips:

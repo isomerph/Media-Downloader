@@ -638,7 +638,7 @@ class LineChart(_ChartBase):
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(palette["accent"]))
         show_dots = len(xs) <= 40
-        for i, (x, y) in enumerate(zip(xs, ys)):
+        for i, (x, y) in enumerate(zip(xs, ys, strict=False)):
             if show_dots or i % max(1, len(xs) // 20) == 0:
                 painter.drawEllipse(QPoint(x, y), 3, 3)
 
@@ -795,7 +795,7 @@ class StackedBarChart(_ChartBase):
             return
 
         plot = self._plot_rect()
-        totals = [s + f for s, f in zip(self._success, self._failed)]
+        totals = [s + f for s, f in zip(self._success, self._failed, strict=False)]
         max_val = max(totals) if totals else 0
         step, y_top = _nice_axis(max_val)
 

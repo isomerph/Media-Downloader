@@ -285,6 +285,10 @@ class SettingsController:
         self._w.api_token_btn = QPushButton(tr("Copy API token", "MainWindow"))
         self._w.api_token_btn.clicked.connect(self._w._copy_api_token)
         api_row.addWidget(self._w.api_token_btn)
+        self._w.api_token_new_btn = QPushButton(tr("New API token…", "MainWindow"))
+        self._w.api_token_new_btn.setToolTip(tr("Replaces the token. The old one stops working at once.", "MainWindow"))
+        self._w.api_token_new_btn.clicked.connect(self._w._rotate_api_token)
+        api_row.addWidget(self._w.api_token_new_btn)
         v.addLayout(api_row)
 
         self._w.start_for_browser_check = QCheckBox(
@@ -379,6 +383,10 @@ class SettingsController:
         command_hint.setWordWrap(True)
         command_hint.setProperty("role", "muted")
         v.addWidget(command_hint)
+        from ui.window.cloud_settings import CloudUploadSettings
+
+        self._w.cloud_settings = CloudUploadSettings(self._w)
+        v.addWidget(self._w.cloud_settings)
         self._w._refresh_rules_summary()
 
         # Item 43: metered-connection hold. The checkbox is disabled

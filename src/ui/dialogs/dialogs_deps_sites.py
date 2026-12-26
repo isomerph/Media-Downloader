@@ -101,6 +101,14 @@ class DependencyDialog(QDialog):
         results_scroll.setWidget(self._rows_widget)
         self._layout.addWidget(results_scroll, 1)
 
+        self._layout.addWidget(QLabel(tr("Download engine and hidden errors (this session)", "Dialogs")))
+        self.engine_text = QPlainTextEdit()
+        self.engine_text.setReadOnly(True)
+        self.engine_text.setMaximumHeight(150)
+        self.engine_text.setAccessibleName(tr("Download engine numbers per host and hidden errors", "Dialogs"))
+        self._layout.addWidget(self.engine_text)
+        self.refresh_engine_text()
+
         btn_row = QHBoxLayout()
         self.recheck_btn = QPushButton(tr("Run Selected", "Dialogs"))
         self.recheck_btn.clicked.connect(lambda: self._run_check(self._selected_tests()))
@@ -126,6 +134,15 @@ class DependencyDialog(QDialog):
         # read a result immediately after exec() still work.
         self.finished.connect(self.deleteLater)
 
+    def refresh_engine_text(self) -> None:
+        """Per-host engine counters (connections, retries, 429/503 answers, cap changes, restarts, failures) and the
+        errors the app ignored on purpose. Both are the same text the support bundle carries: host names only, and
+        secrets already removed."""
+        from core.downloads.engine_metrics import engine_metrics
+        from core.system import suppressed
+
+        self.engine_text.setPlainText(engine_metrics.summary_text() + "\n\n" + suppressed.summary_text().rstrip())
+
     def _selected_tests(self) -> list:
         return [
             self.check_list.item(index).data(Qt.UserRole)
@@ -134,6 +151,7 @@ class DependencyDialog(QDialog):
         ]
 
     def _run_check(self, selected_tests: list) -> None:
+        self.refresh_engine_text()
         self.status_label.setText(tr("Running diagnostics...", "Dialogs"))
         self.recheck_btn.setEnabled(False)
         self.run_all_btn.setEnabled(False)

@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 from core.base import tr
 from core.downloads import torrent as T
 from core.net import rss
+from core.system import suppressed
 from core.utils import format_size, open_folder
 from ui.pages.torrent_detail import TorrentDetailMixin
 from ui.pages.torrent_dialogs import (  # noqa: F401
@@ -573,7 +574,7 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
             try:
                 rss.forget_items(feed["id"], [item["id"] for item in items if item["link"] in failed], self._rss_path)
             except Exception:  # noqa: BLE001
-                pass
+                suppressed.note()
         added = sum(1 for o in outcomes if o[1] is not None)
         if added:
             self.message.emit(tr("RSS {name}: added {n} torrent(s)", "Torrents").format(name=feed["name"], n=added))
@@ -670,7 +671,7 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
                 }
             )
         except Exception:  # noqa: BLE001 - history must never break the torrent list
-            pass
+            suppressed.note()
 
     def _magnet_of(self, ident) -> str:
         try:
@@ -744,7 +745,7 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
                 "Torrent",
             )
         except Exception:  # noqa: BLE001 - statistics must never break the torrent list
-            pass
+            suppressed.note()
 
     def _ask_which_files(self, ident: str) -> None:
         """A magnet link's file list has arrived: let the person pick, then start (or remove) the torrent."""

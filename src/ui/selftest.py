@@ -48,6 +48,14 @@ def run() -> int:
 
     check("required packages", modules)
 
+    def login_storage():
+        from core.net.logins import storage_status
+
+        kind, text = storage_status()
+        return f"{kind}: {text}"  # opens the keychain backend: a packaged build that lost it shows up as "file"
+
+    check("login storage", login_storage)
+
     def resources():
         from core.constants import APP_ICON_PATH
         from core.system.integration import extension_dir

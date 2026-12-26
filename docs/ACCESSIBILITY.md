@@ -1,7 +1,7 @@
 # Accessibility checklist
 
 What is checked automatically, what was checked by hand, and what still needs a person with a screen reader.
-Related: [ROADMAP.md](../ROADMAP.md) item 7.
+Related: [ROADMAP.md](../ROADMAP.md) tasks U12 and R4.
 
 ## Checked automatically (runs in the test suite)
 

@@ -262,10 +262,10 @@ def glass_qss(palette: dict, material_on: bool) -> str:
         border: 1px solid {edge};
         border-radius: 20px;
     }}
-    QFrame[toast="true"][level="success"] {{ border-left: 3px solid {palette["success"]}; }}
-    QFrame[toast="true"][level="warning"] {{ border-left: 3px solid {palette["warning"]}; }}
-    QFrame[toast="true"][level="error"] {{ border-left: 3px solid {palette["danger"]}; }}
-    QFrame[toast="true"][level="info"] {{ border-left: 3px solid {palette["accent"]}; }}
+    QFrame[toast="true"][level="success"] {{ border: 1px solid {palette["success"]}; }}
+    QFrame[toast="true"][level="warning"] {{ border: 1px solid {palette["warning"]}; }}
+    QFrame[toast="true"][level="error"] {{ border: 1px solid {palette["danger"]}; }}
+    QFrame[toast="true"][level="info"] {{ border: 1px solid {palette["accent"]}; }}
     QTabWidget#settingsTabs QGroupBox {{
         background: {with_alpha(palette["surface_container"], max(alpha, 0.85))};
         border: 1px solid {edge};

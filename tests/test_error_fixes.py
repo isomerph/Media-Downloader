@@ -47,3 +47,36 @@ class CommonFailureTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MistypedLinkTests(unittest.TestCase):
+    YT_DLP = (
+        "ERROR: [generic] nvngx: Unable to download webpage: HTTPSConnection(host='nvngx.nvng', port=443): "
+        "Failed to resolve 'nvngx.nvng' ([Errno 11001] getaddrinfo failed)"
+    )
+
+    def test_a_host_that_does_not_exist_is_not_called_a_network_error(self):
+        info = categorize_error(self.YT_DLP)
+        self.assertEqual(info["category"], "host_not_found")
+        self.assertEqual(info["title"], "Site Not Found")
+        self.assertIn("typing mistake", info["suggestion"])
+        self.assertTrue(info["retryable"])  # with no connection the message is the same: keep trying
+
+    def test_linux_and_mac_messages_are_found_too(self):
+        for message in (
+            "<urlopen error [Errno -2] Name or service not known>",
+            "[Errno 8] nodename nor servname provided, or not known",
+            "Temporary failure in name resolution",
+        ):
+            self.assertEqual(categorize_error(message)["category"], "host_not_found", message)
+
+    def test_real_connection_failures_stay_network_errors(self):
+        for message in ("Connection reset by peer", "Network is unreachable", "SSL certificate verify failed"):
+            self.assertEqual(categorize_error(message)["category"], "network", message)
+
+    def test_the_translated_text_exists(self):
+        from core.history.error_display import translated_error_text
+
+        title, suggestion = translated_error_text(categorize_error(self.YT_DLP))
+        self.assertEqual(title, "Site Not Found")
+        self.assertTrue(suggestion)

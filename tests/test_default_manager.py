@@ -208,7 +208,7 @@ class HostStatusTests(unittest.TestCase):
         manifest = tmp / "host.json"
         manifest.write_text(json.dumps({"path": str(launcher)}), encoding="utf-8")
         reg = FakeRegistry()
-        for browser, key in integration.CHROMIUM_KEYS.items():
+        for _browser, key in integration.CHROMIUM_KEYS.items():
             reg.set(key + "\\" + integration.HOST_NAME, "", str(manifest))
         self.assertTrue(all(integration.host_status(reg).values()))
         launcher.write_text("#!/bin/sh\nexec '/old/place/app'\n", encoding="utf-8")

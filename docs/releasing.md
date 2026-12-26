@@ -1,6 +1,6 @@
 # Releasing
 
-1. Make sure `main` is green (tests, Ruff, mypy, build).
+1. Make sure the last `unstable` commit is green (tests, Ruff, mypy, build). The release does not run the tests again.
 2. Set `__version__` in `src/core/base.py` (for example `0.2.0`) and move the `Changelog.md` entries from
    **Unreleased** into a `## 0.2.0 — YYYY-MM-DD` section. Merge that through a pull request.
 3. Tag the merge commit and push the tag:
@@ -14,7 +14,7 @@
    - runs the whole test suite and builds the Windows app (zip and portable zip), plus the experimental Linux tarball
      and macOS `.app` zip (if one of those fails the release still goes out without it),
    - writes `SHA256SUMS` and the release notes (from the version's Changelog section, or **Unreleased** if there is none),
-   - writes a software bill of materials (`MediaDownloaderUltra-sbom.cdx.json`, CycloneDX 1.5, from `uv.lock`, runtime packages only) and lists it in `SHA256SUMS`,
+   - writes a software bill of materials (`MediaDownloaderUltra-v<version>-sbom.cdx.json`, CycloneDX 1.5, from `uv.lock`, runtime packages only) and lists it in `SHA256SUMS`,
    - signs `SHA256SUMS` with cosign 3 (the app verifies this signature before installing an update; after the first
      release signed this way, check for an update from the previous version and confirm the prompt mentions a valid signature),
    - records build provenance for the zips (verify with `gh attestation verify <file> --repo isomerph/Media-Downloader`),

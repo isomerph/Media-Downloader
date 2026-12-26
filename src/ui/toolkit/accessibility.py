@@ -5,6 +5,7 @@ import os
 import platform
 import subprocess
 
+from core.system import suppressed
 from ui.toolkit.kit_input import (  # noqa: F401  (re-exported: other modules use these through kit)
     FlowLayout,
     NavItemDelegate,
@@ -41,7 +42,7 @@ def reduced_motion_enabled() -> bool:
         if hasattr(hints, "reduceMotion"):
             return bool(hints.reduceMotion())
     except Exception:  # noqa: BLE001
-        pass
+        suppressed.note()
 
     system = platform.system()
     try:
@@ -52,7 +53,7 @@ def reduced_motion_enabled() -> bool:
         if system == "Linux":
             return _linux_reduced_motion()
     except Exception:  # noqa: BLE001
-        pass
+        suppressed.note()
     return False
 
 

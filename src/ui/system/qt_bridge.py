@@ -156,6 +156,15 @@ class WindowBackend(ApiBackend):
     def manager(self):
         return self.w._core_queue_manager
 
+    def show_window(self) -> bool:
+        w = self.w
+        if w.isMinimized():
+            w.showNormal()
+        w.show()
+        w.raise_()
+        w.activateWindow()
+        return True
+
     def default_folder(self) -> str:
         panel = self.w.options_panel
         return str(
@@ -232,6 +241,19 @@ class ApiController:
         from core.net.pairing import PairingBook
 
         self.pairing = PairingBook()
+
+    def rotate_token(self) -> bool:
+        """Replace the API token now. The running server switches at once; the old token stops working, and so do
+        scripts, the browser extension and AI-assistant setups that still hold it. Paired phones keep their own tokens."""
+        from core.system.integration import rotate_token
+
+        fresh = rotate_token(API_TOKEN_PATH)
+        if not fresh:
+            return False
+        self.token = fresh
+        if self.server is not None:
+            self.server.service.token = fresh
+        return True
 
     def lan_wanted(self) -> bool:
         return bool(self.window.settings.get("lan_enabled", False))

@@ -93,7 +93,7 @@ def summarize(stats: dict | None) -> dict[str, object]:
 def human_bytes(n: float) -> str:
     n = max(0.0, float(n)) if n == n else 0.0
     units = ("B", "KB", "MB", "GB", "TB")
-    for index, unit in enumerate(units):
+    for _index, unit in enumerate(units):
         if unit == "B" and n < 1024:
             return f"{n:.0f} B"
         if unit != "B" and (round(n, 1) < 1024 or unit == "TB"):

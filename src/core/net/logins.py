@@ -4,7 +4,11 @@ A login is matched by host: ``example.com`` matches that host only, ``*.example.
 Passwords are kept in ``site_logins.json`` in the app data folder:
 
 * on Windows they are encrypted with the Windows Data Protection API, so only the same Windows user can read them;
-* elsewhere they are only obscured, and protected by the file being readable by its owner alone.
+* on macOS and Linux they go into the system keychain (macOS Keychain, Secret Service) through the ``keyring``
+  library, and the file keeps only the marker ``keyring:``; saved passwords from older versions are moved there the
+  first time the logins are read, entry by entry, and an entry that cannot be moved stays as it was;
+* with no usable keychain (headless Linux, Docker, a locked or missing service) they are only obscured, and protected
+  by the file being readable by its owner alone. ``storage_status()`` says which of these is in use.
 
 Logins are never written into the queue file, history, settings backups or support bundles, and are sent only to
 the host they were saved for (the direct engine drops the Authorization header on a redirect to another host).
@@ -25,10 +29,64 @@ import time
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from core.base import APP_DATA_DIR
+from core.system import suppressed
 
 LOGINS_PATH = APP_DATA_DIR / "site_logins.json"
 _lock = threading.RLock()
 _cache: dict = {}  # path -> ((mtime_ns, size), stored entries): the file is read once per change
+
+
+KEYRING_SERVICE = "Media Downloader Ultra site login"
+KEYRING_MARK = "keyring:"
+_keyring_state: dict = {"backend": None, "checked": False, "migrated": False}
+
+
+def _discover_keyring():
+    """The system keychain, or None: not on Windows (DPAPI is used there), not when the package is missing, when no
+    real backend exists (``keyring`` then answers with a "fail" backend) or when ``MDU_NO_KEYRING`` is set."""
+    if sys.platform == "win32" or os.environ.get("MDU_NO_KEYRING"):
+        return None
+    try:
+        import keyring  # noqa: PLC0415 - only needed on macOS and Linux
+        from keyring.backends import fail
+
+        backend = keyring.get_keyring()
+        if isinstance(backend, fail.Keyring) or getattr(backend, "priority", 0) <= 0:
+            return None
+        return keyring
+    except Exception:  # noqa: BLE001 - a broken keychain library must not stop logins working from the file
+        suppressed.note()
+        return None
+
+
+def _keyring():
+    with _lock:
+        if not _keyring_state["checked"]:
+            _keyring_state["backend"] = _discover_keyring()
+            _keyring_state["checked"] = True
+        return _keyring_state["backend"]
+
+
+def use_keyring_for_tests(backend) -> None:
+    """Replace the keychain (an object with get_password, set_password and delete_password) or turn it off with None."""
+    with _lock:
+        _keyring_state.update(backend=backend, checked=True, migrated=False)
+
+
+def reset_keyring_detection() -> None:
+    with _lock:
+        _keyring_state.update(backend=None, checked=False, migrated=False)
+
+
+def storage_status() -> tuple[str, str]:
+    """``(kind, text)``: ``dpapi``, ``keychain`` or ``file``, and a sentence for Settings and Diagnostics."""
+    if sys.platform == "win32":
+        return "dpapi", "Passwords are encrypted for your Windows account (Windows data protection)."
+    backend = _keyring()
+    if backend is not None:
+        name = type(backend.get_keyring()).__name__ if hasattr(backend, "get_keyring") else type(backend).__name__
+        return "keychain", f"Passwords are kept in the system keychain ({name})."
+    return "file", "No system keychain was found, so passwords are only protected by the file's permissions."
 
 
 class LoginError(OSError):
@@ -99,7 +157,7 @@ def reveal_password(stored: str) -> str:
         if kind == "b64":
             return blob.decode("utf-8")
     except Exception:  # noqa: BLE001
-        pass
+        suppressed.note()
     return ""
 
 
@@ -134,6 +192,85 @@ def host_matches(pattern: str, host: str) -> bool:
     return pattern == host
 
 
+def _use_keychain(path) -> bool:
+    """Only the app's own login file uses the keychain; a path given by a caller (a test, a tool) stays a plain file."""
+    return path is None and _keyring() is not None
+
+
+def _seal(host: str, password: str, path) -> str:
+    """The value to write in the file for ``password``: the keychain marker (secret stored there), or the old forms."""
+    if _use_keychain(path):
+        try:
+            _keyring().set_password(KEYRING_SERVICE, host, password)
+            return KEYRING_MARK
+        except Exception:  # noqa: BLE001 - locked, denied or missing keychain: keep working from the file
+            suppressed.note()
+    return protect_password(password)
+
+
+def _open(entry: dict) -> str:
+    stored = entry["password"]
+    if stored == KEYRING_MARK:
+        backend = _keyring()
+        if backend is None:
+            return ""  # the secret lives in a keychain this system no longer offers
+        try:
+            return backend.get_password(KEYRING_SERVICE, entry["host"]) or ""
+        except Exception:  # noqa: BLE001
+            suppressed.note()
+            return ""
+    return reveal_password(stored)
+
+
+def _forget(host: str, path) -> None:
+    if _use_keychain(path):
+        try:
+            _keyring().delete_password(KEYRING_SERVICE, host)
+        except Exception:  # noqa: BLE001 - already gone, or the keychain is locked
+            suppressed.note()
+
+
+def migrate_to_keychain(path=None) -> tuple[int, int]:
+    """Move file-kept passwords into the keychain. Returns ``(moved, left)``. Each secret is written, read back and
+    compared before the file stops holding it; an entry that fails stays in the file exactly as it was."""
+    if not _use_keychain(path):
+        return 0, 0
+    with _lock:
+        entries = _stored(path)
+        moved = left = 0
+        changed = False
+        for entry in entries:
+            if entry["password"] == KEYRING_MARK:
+                continue
+            password = reveal_password(entry["password"])
+            try:
+                backend = _keyring()
+                backend.set_password(KEYRING_SERVICE, entry["host"], password)
+                if backend.get_password(KEYRING_SERVICE, entry["host"]) != password:
+                    raise LoginError("keychain read-back differs")
+            except Exception:  # noqa: BLE001
+                suppressed.note()
+                left += 1
+                continue
+            entry["password"] = KEYRING_MARK
+            moved += 1
+            changed = True
+        if changed:
+            try:
+                _write_stored(entries, path)
+            except OSError:
+                suppressed.note()
+                return 0, len(entries)  # the file still has every password; the extra keychain copies are harmless
+        return moved, left
+
+
+def _migrate_once(path) -> None:
+    if path is not None or _keyring_state["migrated"] or not _use_keychain(path):
+        return
+    _keyring_state["migrated"] = True
+    migrate_to_keychain(None)
+
+
 def _stored(path=None) -> list[dict]:
     """The saved entries as they are in the file (passwords still protected), host names normalised."""
     target = path or LOGINS_PATH
@@ -166,10 +303,8 @@ def _stored(path=None) -> list[dict]:
 
 def load_logins(path=None) -> list[dict]:
     """Saved logins as [{"host", "username", "password"}] with the password revealed."""
-    return [
-        {"host": e["host"], "username": e["username"], "password": reveal_password(e["password"])}
-        for e in _stored(path)
-    ]
+    _migrate_once(path)
+    return [{"host": e["host"], "username": e["username"], "password": _open(e)} for e in _stored(path)]
 
 
 def _write_stored(entries: list[dict], path=None) -> None:
@@ -205,12 +340,16 @@ def _write_stored(entries: list[dict], path=None) -> None:
 
 
 def save_logins(logins: list[dict], path=None) -> None:
-    payload = [
-        {"host": l["host"], "username": l["username"], "password": protect_password(l.get("password") or "")}
-        for l in logins
-        if l.get("host") and l.get("username") is not None
-    ]
-    _write_stored(payload, path)
+    with _lock:
+        old_hosts = {e["host"] for e in _stored(path)}
+        payload = [
+            {"host": l["host"], "username": l["username"], "password": _seal(l["host"], l.get("password") or "", path)}
+            for l in logins
+            if l.get("host") and l.get("username") is not None
+        ]
+        _write_stored(payload, path)
+        for host in old_hosts - {p["host"] for p in payload}:
+            _forget(host, path)
 
 
 def set_login(host: str, username: str, password: str, path=None) -> None:
@@ -223,7 +362,7 @@ def set_login(host: str, username: str, password: str, path=None) -> None:
         raise LoginError("A wildcard needs a whole site name, such as *.example.com, not a bare ending like *.com.")
     with _lock:
         entries = [e for e in _stored(path) if e["host"] != key]
-        entries.append({"host": key, "username": username, "password": protect_password(password or "")})
+        entries.append({"host": key, "username": username, "password": _seal(key, password or "", path)})
         _write_stored(entries, path)
 
 
@@ -235,6 +374,7 @@ def remove_login(host: str, path=None) -> bool:
         if len(after) == len(before):
             return False
         _write_stored(after, path)
+        _forget(key, path)
         return True
 
 

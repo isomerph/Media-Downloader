@@ -1,5 +1,7 @@
 """Ask the operating system whether it is in dark mode (no Qt)."""
 
+from core.system import suppressed
+
 
 def system_prefers_dark() -> bool | None:
     """True/False when the operating system says whether apps should be dark, None when it cannot tell."""
@@ -62,6 +64,6 @@ def system_prefers_dark() -> bool | None:
                 return "dark" in (result.stdout or "").lower()
             except (OSError, subprocess.TimeoutExpired):
                 pass
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001 - theme detection is best effort; fall back to "unknown"
+        suppressed.note()
     return None

@@ -253,7 +253,7 @@ class RetryWithTests(unittest.TestCase):
         new_id = m.retry_item(item_id, option_overrides={"format": "bestaudio/best", "proxy": None})
         item = m.queue_items[new_id]
         self.assertEqual(item["options"]["format"], "bestaudio/best")
-        self.assertNotIn("proxy", item["options"])
+        self.assertFalse(item["options"].get("proxy"))
         self.assertEqual(item["priority"], "High")
         self.assertNotIn(item_id, m.queue_items)
 

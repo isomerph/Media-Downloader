@@ -291,7 +291,7 @@ class FormatExplorerDialog(QDialog):
                 (row["size"], row.get("size_bytes", 0)),
                 (str(channels) if channels else "—", channels or 0),
                 (f"{int(sample_rate)} Hz" if sample_rate else "—", sample_rate or 0),
-                (tr("Yes", "Dialogs") if row["hdr"] else "", int(bool(row["hdr"]))),
+                ((row.get("hdr_label") or tr("Yes", "Dialogs")) if row["hdr"] else "", int(bool(row["hdr"]))),
                 (row["container"], row["container"]),
             ]
             for c, (display, sort_key) in enumerate(cells):

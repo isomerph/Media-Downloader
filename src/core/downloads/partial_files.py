@@ -13,6 +13,38 @@ import yt_dlp
 from core.downloads.queue_item import QueueItem
 from core.utils import sanitize_filename
 
+SIDECAR_SUFFIXES = (".info.json", ".description", ".annotations.xml")
+
+
+def find_orphaned_sidecars(folder: Path, min_age_days: float = 0) -> list[Path]:
+    """Metadata files yt-dlp writes next to a video (``.info.json``, ``.description``, ``.annotations.xml``) whose
+    video is gone. A file counts only when no other file in the folder shares its name up to the extension, so a
+    sidecar of a finished or in-progress download (its ``.part`` file shares the name) is never listed. Any other
+    file with the same name (a picture, subtitles) also keeps it, to be safe. Not recursive."""
+    folder = Path(folder)
+    try:
+        entries = [p for p in folder.iterdir() if p.is_file()]
+    except OSError:
+        return []
+    names = [p.name for p in entries]
+    found: list[Path] = []
+    for path in entries:
+        suffix = next((s for s in SIDECAR_SUFFIXES if path.name.lower().endswith(s)), None)
+        if suffix is None:
+            continue
+        stem = path.name[: -len(suffix)]
+        prefix = stem + "."
+        if any(n != path.name and n.startswith(prefix) and not n.lower().endswith(SIDECAR_SUFFIXES) for n in names):
+            continue
+        if min_age_days > 0:
+            try:
+                if time.time() - path.stat().st_mtime < min_age_days * 86400:
+                    continue
+            except OSError:
+                continue
+        found.append(path.resolve())
+    return sorted(found)
+
 
 class PartialFiles:
     """Orphaned and leftover download files: finding, deleting and clearing partials (split out of QueueManager)."""
@@ -29,7 +61,7 @@ class PartialFiles:
             return
         self._clear_partial_download_files(item)
 
-    def find_orphaned_partials(self, folder: str, min_age_days: float = 0) -> list:
+    def find_orphaned_partials(self, folder: str, min_age_days: float = 0, include_sidecars: bool = False) -> list:
         """Item 12: find .part / .ytdl / .aria2 files in `folder` that
         don't belong to any queue item.
 
@@ -49,6 +81,9 @@ class PartialFiles:
 
         `min_age_days` keeps only files not modified for that long, so a partial from today's session is never
         offered while one abandoned weeks ago is.
+
+        `include_sidecars` also lists leftover ``.info.json``, ``.description`` and ``.annotations.xml`` files whose
+        video is gone (see ``find_orphaned_sidecars``); it is off unless asked for.
 
         Returns a sorted list of Path objects. Non-recursive: only
         scans the immediate folder, matching the safety scope of
@@ -173,17 +208,33 @@ class PartialFiles:
                 except OSError:
                     continue
             orphaned.append(resolved)
+        if include_sidecars:
+            orphaned.extend(p for p in find_orphaned_sidecars(folder_path, min_age_days) if p not in orphaned)
         return sorted(orphaned)
 
-    def delete_orphaned_partials(self, paths: list, quarantine: str | Path | None = None) -> tuple:
+    def delete_orphaned_partials(
+        self, paths: list, quarantine: str | Path | None = None, to_trash: bool = False
+    ) -> tuple:
         """Item 12: delete the given orphaned partial files. Returns
         (deleted_count, error_messages). Errors are non-fatal - one
         locked file shouldn't stop the rest of the sweep.
 
         With `quarantine`, files are moved into that folder instead of deleted, so a wrong guess can be undone;
-        a name that is already taken there gets a number added."""
+        a name that is already taken there gets a number added. With `to_trash` they go to the system's Recycle Bin /
+        Trash instead; a file the system refuses to take is kept and reported (never deleted for good)."""
         deleted = 0
         errors: list = []
+        if to_trash:
+            from core.system.trash import move_to_trash
+
+            for p in paths:
+                try:
+                    if p.is_file():
+                        move_to_trash(p)
+                        deleted += 1
+                except OSError as e:
+                    errors.append(f"{p}: {e}")
+            return deleted, errors
         if quarantine is not None:
             try:
                 Path(quarantine).mkdir(parents=True, exist_ok=True)
@@ -375,3 +426,132 @@ class PartialFiles:
         self._m.item_changed.emit(item_id)
         self._m.log.emit(f"Deleted downloaded file: {path}")
         return True
+
+    def summarize(self, folder: str, min_age_days: float = 0, include_sidecars: bool = False) -> dict:
+        """Item 12 / R14: summarize recoverable space from orphaned partials and completed downloads.
+
+        Returns a dict with:
+          - partial_count: number of orphaned partial files
+          - partial_size_bytes: total size of orphaned partial files
+          - partial_count_after_age: number after min_age_days filter
+          - partial_size_after_age: size after min_age_days filter
+          - completed_count: number of completed downloads with files in folder
+          - completed_size_bytes: total size of completed downloads
+          - oldest_completed_name: name of the oldest completed file
+          - oldest_completed_age_days: age of the oldest completed file in days
+          - sidecar_count: number of orphaned sidecar files (if include_sidecars)
+          - sidecar_size_bytes: total size of orphaned sidecar files
+
+        This is a read-only operation - no files are deleted.
+        """
+        import time
+
+        folder_path = Path(folder).resolve()
+        if not folder_path.is_dir():
+            return {
+                "partial_count": 0,
+                "partial_size_bytes": 0,
+                "partial_count_after_age": 0,
+                "partial_size_after_age": 0,
+                "completed_count": 0,
+                "completed_size_bytes": 0,
+                "oldest_completed_name": "",
+                "oldest_completed_age_days": 0,
+                "sidecar_count": 0,
+                "sidecar_size_bytes": 0,
+            }
+
+        now = time.time()
+        result = {
+            "partial_count": 0,
+            "partial_size_bytes": 0,
+            "partial_count_after_age": 0,
+            "partial_size_after_age": 0,
+            "completed_count": 0,
+            "completed_size_bytes": 0,
+            "oldest_completed_name": "",
+            "oldest_completed_age_days": 0.0,
+            "sidecar_count": 0,
+            "sidecar_size_bytes": 0,
+        }
+        # mypy type narrowing for dict values
+        partial_count: int = 0
+        partial_size_bytes: int = 0
+        partial_count_after_age: int = 0
+        partial_size_after_age: int = 0
+        completed_count: int = 0
+        completed_size_bytes: int = 0
+        oldest_completed_name: str = ""
+        oldest_completed_age_days: float = 0.0
+        sidecar_count: int = 0
+        sidecar_size_bytes: int = 0
+
+        # Orphaned partials (with and without age filter)
+        all_orphans = self.find_orphaned_partials(folder, 0, False)  # sidecars are counted separately below
+        for p in all_orphans:
+            try:
+                size = p.stat().st_size
+            except OSError:
+                size = 0
+            partial_count += 1
+            partial_size_bytes += size
+
+            # Age filter
+            try:
+                mtime = p.stat().st_mtime
+                age_days = (now - mtime) / 86400
+                if age_days >= min_age_days:
+                    partial_count_after_age += 1
+                    partial_size_after_age += size
+            except OSError:
+                pass
+
+        # Sidecars (separate count for clarity)
+        if include_sidecars:
+            sidecars = find_orphaned_sidecars(folder_path, min_age_days)
+            for p in sidecars:
+                try:
+                    size = p.stat().st_size
+                except OSError:
+                    size = 0
+                sidecar_count += 1
+                sidecar_size_bytes += size
+
+        # Completed downloads with files in this folder
+        rows = []
+        for item in self._m.queue_items.values():
+            if item.get("status") != "Done":
+                continue
+            file_path = item.get("file_path")
+            if not file_path:
+                continue
+            try:
+                path = Path(file_path).resolve()
+                if folder_path not in path.parents and path != folder_path:
+                    continue
+                size = path.stat().st_size
+                mtime = path.stat().st_mtime
+                rows.append((mtime, path, size))
+            except OSError:
+                continue
+
+        rows.sort(key=lambda r: r[0])  # oldest first
+        completed_count = len(rows)
+        completed_size_bytes = sum(r[2] for r in rows)
+        if rows:
+            oldest_mtime, oldest_path, _ = rows[0]
+            oldest_completed_name = oldest_path.name
+            oldest_completed_age_days = (now - oldest_mtime) / 86400
+
+        result["partial_count"] = partial_count
+        result["partial_size_bytes"] = partial_size_bytes
+        result["partial_count_after_age"] = partial_count_after_age
+        result["partial_size_after_age"] = partial_size_after_age
+        result["completed_count"] = completed_count
+        result["completed_size_bytes"] = completed_size_bytes
+        result["oldest_completed_name"] = oldest_completed_name
+        result["oldest_completed_age_days"] = oldest_completed_age_days
+        result["sidecar_count"] = sidecar_count
+        result["sidecar_size_bytes"] = sidecar_size_bytes
+
+        return result

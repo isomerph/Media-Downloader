@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from core.base import tr
+from core.downloads.engine_metrics import engine_metrics
 
 # ============================================================================
 # diagnostics_bundle - PART 2: create a redacted diagnostic bundle for support / bug reports.
@@ -28,7 +29,7 @@ def _versions_text() -> str:
         f"Platform: {platform.platform()}",
     ]
     try:
-        from PySide6 import __version__ as qt_version  # type: ignore
+        from PySide6 import __version__ as qt_version
 
         lines.append(f"PySide6: {qt_version}")
     except Exception:
@@ -143,6 +144,7 @@ def describe_bundle_contents(settings: dict, queue_items: dict) -> str:
         f"  • settings.json (credentials and local paths stripped)\n"
         f"  • queue_summary.txt ({len(queue_items)} item(s); no URLs or titles)\n"
         f"  • cookie_profiles.txt (names and sources only; no file paths)\n"
+        f"  • suppressed_errors.txt (failures the app skipped on purpose, counted per place; messages redacted)\n"
         f"  • logs/ ({len(logs)} file(s) — rotated log history)\n\n"
         "Web addresses and user-folder names are removed from the logs. "
         "Video titles can still appear in log lines, so skim them before sharing."
@@ -162,6 +164,10 @@ def create_bundle(destination: str, settings: dict, queue_items: dict | None = N
             )
             zf.writestr("queue_summary.txt", _queue_summary(queue_items))
             zf.writestr("cookie_profiles.txt", _cookie_profiles_summary())
+            zf.writestr("engine_metrics.txt", engine_metrics.summary_text())
+            from core.system import suppressed
+
+            zf.writestr("suppressed_errors.txt", suppressed.summary_text())
             for path in _log_files():
                 zf.writestr(
                     f"logs/{path.name}",

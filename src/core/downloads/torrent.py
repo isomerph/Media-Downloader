@@ -29,8 +29,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from core.system import suppressed
+
 try:  # optional dependency
-    import libtorrent as lt  # type: ignore
+    import libtorrent as lt
 except Exception:  # noqa: BLE001 - ImportError, or a broken binary wheel
     lt = None  # type: ignore
 
@@ -536,7 +538,7 @@ class TorrentEngine:
             else:
                 self.session = lt.session(self._usable(pack))  # type: ignore[call-overload]
         except (RuntimeError, ValueError, TypeError) as exc:
-            raise TorrentError(f"The BitTorrent engine could not start: {exc}")
+            raise TorrentError(f"The BitTorrent engine could not start: {exc}") from exc
         self._apply_filter()
         self._load_meta()
         self._restore()
@@ -565,7 +567,7 @@ class TorrentEngine:
             buf = lt.write_session_params_buf(self.session.session_state(lt.save_state_flags_t.save_dht_state))
             atomic_write(self._state_path, buf)
         except Exception:  # noqa: BLE001 - losing the routing table only costs a slower start
-            pass
+            suppressed.note()
 
     # -- settings ----------------------------------------------------------
 
@@ -685,7 +687,7 @@ class TorrentEngine:
             try:
                 save.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
-                raise TorrentError(f"Cannot use the save folder {save}: {exc}")
+                raise TorrentError(f"Cannot use the save folder {save}: {exc}") from exc
             params.save_path = str(save)
             if params.ti is not None:  # a .torrent file: the size is known before anything is stored
                 from core.downloads import guards
@@ -705,7 +707,7 @@ class TorrentEngine:
                 try:
                     folder.mkdir(parents=True, exist_ok=True)
                 except OSError as exc:
-                    raise TorrentError(f"Cannot use the folder for incomplete torrents {folder}: {exc}")
+                    raise TorrentError(f"Cannot use the folder for incomplete torrents {folder}: {exc}") from exc
                 if folder != save:
                     incomplete = str(folder)
                     params.save_path = incomplete
@@ -744,7 +746,7 @@ class TorrentEngine:
                 handle = self.session.add_torrent(params)
                 ident = info_hash_of(handle)
             except (RuntimeError, ValueError, TypeError) as exc:
-                raise TorrentError(f"The engine would not add this torrent: {exc}")
+                raise TorrentError(f"The engine would not add this torrent: {exc}") from exc
             if ident in self._handles:  # already there under an id we could not predict
                 self.last_add_was_duplicate = True
                 return ident
@@ -819,7 +821,7 @@ class TorrentEngine:
             try:
                 params = lt.parse_magnet_uri(text)
             except (RuntimeError, ValueError) as exc:
-                raise TorrentError(f"That magnet link is not valid: {exc}")
+                raise TorrentError(f"That magnet link is not valid: {exc}") from exc
             return params, magnet_info_hash(text)
         if re.match(r"https?://", text, re.I):
             return self._params_from_bytes(fetched if fetched is not None else self._fetch_torrent(text))
@@ -834,7 +836,7 @@ class TorrentEngine:
         try:
             info = lt.torrent_info(lt.bdecode(data))  # type: ignore[arg-type]
         except (RuntimeError, ValueError, TypeError) as exc:
-            raise TorrentError(f"That is not a valid .torrent file: {exc}")
+            raise TorrentError(f"That is not a valid .torrent file: {exc}") from exc
         params = lt.add_torrent_params()
         params.ti = info
         self._raw_torrent = data
@@ -853,7 +855,7 @@ class TorrentEngine:
             with opener.open(request, timeout=30) as response:
                 data = response.read(MAX_TORRENT_FILE + 1)
         except Exception as exc:  # noqa: BLE001
-            raise TorrentError(f"Could not download the .torrent file: {exc}")
+            raise TorrentError(f"Could not download the .torrent file: {exc}") from exc
         if len(data) > MAX_TORRENT_FILE:
             raise TorrentError("That file is too large to be a .torrent file.")
         return data
@@ -1310,7 +1312,7 @@ class TorrentEngine:
         try:
             return PRIORITIES.get(value, 0) if isinstance(value, str) else int(value)
         except (TypeError, ValueError, OverflowError):
-            raise TorrentError(f"Unknown priority: {value}")
+            raise TorrentError(f"Unknown priority: {value}") from None
 
     def set_file_priorities(self, ident: str, priorities: dict[int, Any]) -> None:
         """``{file index: 'skip'|'low'|'normal'|'high'|'max' or 0-7}``."""
@@ -1324,7 +1326,7 @@ class TorrentEngine:
                     index = int(index)
                     level = PRIORITIES.get(value) if isinstance(value, str) else int(value)
                 except (TypeError, ValueError, OverflowError):
-                    raise TorrentError(f"Unknown file number or priority: {index}: {value}")
+                    raise TorrentError(f"Unknown file number or priority: {index}: {value}") from None
                 if not 0 <= index < len(current):
                     raise TorrentError(f"There is no file number {index}.")
                 if level is None or not 0 <= level <= 7:
@@ -1371,11 +1373,11 @@ class TorrentEngine:
             try:
                 ipaddress.ip_address(host)
             except ValueError:
-                raise TorrentError(f"Not an IP address: {host}")
+                raise TorrentError(f"Not an IP address: {host}") from None
             try:
                 number = int(port)
             except (TypeError, ValueError, OverflowError):
-                raise TorrentError("The port must be a number between 1 and 65535.")
+                raise TorrentError("The port must be a number between 1 and 65535.") from None
             if not 0 < number < 65536:
                 raise TorrentError("The port must be between 1 and 65535.")
             handle.connect_peer((host, number))
@@ -1386,7 +1388,7 @@ class TorrentEngine:
             try:
                 address = str(ipaddress.ip_address(host))
             except ValueError:
-                raise TorrentError(f"Not an IP address: {host}")
+                raise TorrentError(f"Not an IP address: {host}") from None
             lines = [line for line in self.settings["banned_ips"].splitlines() if line.strip()]
             if address not in lines:
                 lines.append(address)
@@ -1396,7 +1398,7 @@ class TorrentEngine:
                 try:
                     self.on_settings_changed(dict(self.settings))  # keep the ban after a restart
                 except Exception:  # noqa: BLE001
-                    pass
+                    suppressed.note()
 
     def add_web_seed(self, ident: str, url: str) -> None:
         with self._lock:
@@ -1412,7 +1414,7 @@ class TorrentEngine:
             try:
                 target.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
-                raise TorrentError(f"Cannot use the folder {target}: {exc}")
+                raise TorrentError(f"Cannot use the folder {target}: {exc}") from exc
             self._handle(ident).move_storage(str(target))
 
     def queue_move(self, ident: str, where: str) -> None:
@@ -1577,8 +1579,8 @@ class TorrentEngine:
                     self.session.apply_settings(
                         {"listen_interfaces": _listen_interfaces({**self.settings, "listen_port": 0})}
                     )
-                except Exception:
-                    pass
+                except Exception:  # noqa: BLE001 - the port fallback is best effort
+                    suppressed.note()
         elif kind == "dht_error_alert":
             self._network_note(kind, alert.message())
 
@@ -1867,7 +1869,7 @@ class TorrentEngine:
                                 lt.write_resume_data_buf(alert.params),
                             )
                         except Exception:  # noqa: BLE001 - an invalid handle must not stop the shutdown
-                            pass
+                            suppressed.note()
                         pending -= 1
                     elif name == "save_resume_data_failed_alert":
                         pending -= 1
@@ -1962,7 +1964,7 @@ def read_torrent_files(source: Any) -> dict:
             raise TorrentError("That file is too large to be a .torrent file.")
         info = lt.torrent_info(lt.bdecode(data))  # type: ignore[arg-type]
     except (RuntimeError, ValueError, TypeError, OSError) as exc:
-        raise TorrentError(f"That is not a valid .torrent file: {exc}")
+        raise TorrentError(f"That is not a valid .torrent file: {exc}") from exc
     storage = info.layout()
     files = [
         {"path": storage.file_path(i), "size": int(storage.file_size(i))}

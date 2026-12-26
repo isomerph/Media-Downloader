@@ -688,7 +688,7 @@ def scan_folder_integrity(
     "checked", "aborted"}; status is passed / failed / unavailable. Empty
     files are reported as failed without running the decoder."""
     if verify is None:
-        from core.processing.media import verify_media_file as verify  # type: ignore[assignment]
+        from core.processing.media import verify_media_file as verify
     media, partial = list_media_files(folder, recursive, abort_event)
     results = []
     aborted = False

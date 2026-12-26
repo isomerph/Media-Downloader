@@ -52,7 +52,7 @@ from the right-click menu.
 (`queue_view/lists_link_card.py`), playlist page (`ui/pages/playlist_page.py`), options panel with Simple and Advanced
 modes (`ui/pages/options_panel.py`, `simple_panel.py`, `video_tab.py`), format dialog, advanced options dialog,
 link info dialog. Decisions still asked by dialogs: large playlist, WebM thumbnail, dry run, free space, invalid folder
-(roadmap item 24). "No links" and "still checking" are notices.
+(roadmap task U9). "No links" and "still checking" are notices.
 
 **Queue.** Card or row list with drag reorder, selection (click again or empty space clears it), a filter box (title,
 URL, destination folder), Speed graph button, queue settings popover (parallelism, speed, presets), per-item menu (open
@@ -78,7 +78,7 @@ Appearance, Automation, General and Notifications have no reset (roadmap 22b).
 activity, advanced options, audio processing, browser login, cookies, dependencies and sites, playlist, schedule,
 storage, URL tools, format, link info, grabber, logins, media tools, onboarding (first-run tour and What's new), post
 rules, queues, reach (pairing), setup, shortcuts, subscriptions, video processing. Each needs an owner phase in the
-redesign (most belong to UI-3, UI-4 or UI-6).
+redesign (most belong to U4, U5 or U7).
 
 ## 5. Where settings live
 
@@ -100,10 +100,10 @@ Settings or the options panel because that was easier; the plan wants this separ
 3. Names: "Download" (add page) versus "Queue" (the downloads) versus the plan's "Downloads". Pick words once.
 4. Feeds are hidden inside Torrents although they now feed the normal queue.
 5. Details of a download open in a dialog; an inspector pane is a new layout, not a restyle.
-6. Decisions still asked by dialogs (item 24) should move into the Add flow in UI-3.
-7. Sidebar styling is partly inline (`setStyleSheet` on the toggle button in `controllers/pages.py`); UI-1 should move
+6. Decisions still asked by dialogs (task U9) should move into the Add flow (U4).
+7. Sidebar styling is partly inline (`setStyleSheet` on the toggle button in `controllers/pages.py`); U2 should move
    such styles to theme tokens.
-8. A component gallery already exists (`ui/toolkit/ui_gallery.py`); UI-1 extends it instead of starting a new one.
+8. A component gallery already exists (`ui/toolkit/ui_gallery.py`); U2 extends it instead of starting a new one.
 
 ## 7. Regression baseline for the redesign
 

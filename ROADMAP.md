@@ -1,182 +1,691 @@
 # Roadmap
 
-> Open-items ledger: [docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md) (updated 2026-12-18 for 0.1.5 and the UI redesign plan). Handoff notes: [docs/DEVELOPMENT_HANDOFF.md](docs/DEVELOPMENT_HANDOFF.md).
+The one plan for Media Downloader Ultra and the **only source of truth for planning**. `Changelog.md` is the only other
+file that records project state, and only as history of what shipped. There is no separate backlog, handoff or research
+file; earlier versions of this file are in git history.
 
-The one plan for Media Downloader Ultra. It replaces `FEATURE_PLAN.md`, `UPGRADE_PLAN.md`, `UX_PLAN.md`,
-`IMPROVEMENT_PLAN.md` and the old roadmap table (all still in git history). Items are ranked: do the top first.
-Update this file when an item changes status. Tags: **(you)** needs the owner, **(win)** needs a real Windows or macOS
-machine, **(decide)** needs a decision first (listed in the backlog file under "Needs something I cannot provide").
+## How this file works
 
-## What has been done so far (summary)
+**Task IDs.** Every task has one ID: a letter for its kind plus a number, such as `S3` or `P2`.
 
-Details are in `Changelog.md`; the finished backlog IDs and their evidence are summarised in
-[docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md). Released: 0.1.0 to 0.1.5. Prepared: **0.1.6** (tag it after merging the release PR to `main`; the version is already bumped).
+| Letter | Kind |
+|---|---|
+| S | Security and privacy |
+| C | Correctness and reliability (data safety, resume, queue, cleanup) |
+| P | Performance and the download engine |
+| U | UI, UX, accessibility and localization |
+| F | Features |
+| A | API, command line and MCP |
+| R | Release, packaging and platform checks |
+| E | Engineering: tests, CI, code structure |
+| D | Documentation |
+| B | Reported bugs |
 
-- **Engines and surfaces:** yt-dlp downloads, BitTorrent (libtorrent), FTP/FTPS, headless core, `serve` and `cli`, web
-  console, LAN pairing with TLS, browser extension, Docker image, systemd unit.
-- **Security:** threat model; folder, path, archive and proxy checks; SSRF checks on redirects and, new in 0.1.3, on
-  yt-dlp's own requests; local-network links refused from phones and the extension; secrets redacted from logs and
-  diagnostics; short-lived pairing tokens; security regression suite.
-- **Releases:** SHA-256 checksums signed with Sigstore (keyless); from 0.1.3 the app verifies that signature before
-  installing an update, and releases carry a software bill of materials. Update integrity is tested (tampered, cut-off,
-  half-finished and rolled-back installs).
-- **Reliability:** durability suite, performance measured (history of 50,000 rows saves in 0.14 s; the History page
-  opens in about 100 ms at 50,000 entries), API limits and deadlines (503/504 answers, `Idempotency-Key`, graceful
-  shutdown), per-download activity timeline and "why is it waiting" explanations.
-- **Media:** real-file tests with ffmpeg for video, audio, verification and filters; stricter verification; fixed
-  post-processing order; FFmpeg version check.
-- **UX and accessibility:** queue, torrents, history, settings, download page, tools cards, undo, reset buttons,
-  shortcuts editor, history paging, help topics, contrast checks, screen-reader names on settings fields, exponential
-  retry option, "Recommended" restores what a profile changed.
-- **Maintainability:** `core/` and `ui/` packages, controllers, typed queue and history items, Ruff and mypy clean,
-  coverage floor 62%, Windows runs `-W error`, one test process per file.
+- An ID is given once, **never changes and is never reused**, not even after the task is finished. A task that changes
+  scope keeps its ID. A new task takes the next free number of its letter (see "Next free IDs", which also keeps retired IDs from being reused).
+- Commit messages, tests and the changelog may name a task by its ID. The old numbers (`R05`, `Q06`, `UI-3`, `P1 #14`,
+  `item 24`) appear as "Was" lines so that old references can be traced.
+- **Status words:** `planned` (not started), `in progress`, `implemented` (code exists), `tested` (the named test ran),
+  `verified` (checked on the real platform), `blocked`, `deferred`. A task is **done** only when it is tested (or
+  verified, where the task is about a platform) and nothing is left open.
+- **Priority:** `now` (do next), `soon`, `later`, `gated` (waits for a decision, hardware or an owner action).
+- **Tags:** `(owner)` needs the project owner; `(win)` needs a real Windows or macOS machine; `(decide)` needs a
+  decision first (see "Decisions and owner-only items").
+- **Layout:** every task is a block with the same fields.
+  A finished task is **deleted from this file** and recorded in `Changelog.md` with its ID; its ID stays retired.
+  Update this file in the same change that changes a task.
 
-## UI. Desktop redesign track (priority; source: the 2026-12-17 Features & Improvement Plan)
+**Next free IDs:** S9, C10, P8, U17, F42, A8, R11, E18, D5, B4.
 
-A staged redesign of the Qt Widgets interface into one coherent download workbench. It builds on the existing
-controllers and core services; it does not rewrite the engines, queue model or storage, and it adds no WebView, QML or
-second UI framework. Each phase leaves the app launchable, ships as its own small pull request, and keeps every
-existing page route and shortcut working. Advanced controls are grouped, never removed.
+## Where the project stands
 
-| Phase | Scope | Exit gate | Status |
-|-------|-------|-----------|--------|
-| UI-0 | Audit and experience specification: screen inventory, routes, shortcuts, dialogs, settings ownership, duplicated or dead controls, low-fidelity layouts for Overview, Add/Analyse, Downloads, Details, History, Settings | an inventory in `docs/UI_AUDIT.md` (written, awaiting your review and the open decisions at its end); nothing can disappear by accident | in progress |
-| UI-1 | (done: documented in `docs/DESIGN_SYSTEM.md`; tokens, variants, presets and contrast tests already existed) Design foundations: theme tokens, type and spacing scales, surface levels, control variants, icon rules, focus, empty/loading/error patterns, motion rules; a component gallery | existing colour presets still work; contrast and widget tests pass; no per-page copy-pasted styling | implemented (the gallery now has a variants and states section) |
-| UI-2 | Application shell and navigation: sidebar, page headers, global search entry (done through the command palette), primary Add Download action, feedback placement; fix navigation highlight alignment (the oval highlight with a rectangular shadow) and resize behaviour | all pages reachable, shortcuts valid, no duplicated navigation state, screenshots at normal and narrow widths | in progress (Feeds page, page names and the shared page title in the top bar done; global search entry, narrow-width pass and the Windows nav highlight still to do) |
-| UI-3 | Add/Analyse workflow: URL entry, batch analysis, result selection, advanced options disclosure, destination and filename summary, one queue action; absorbs 24, 25b | single and batch flows work, selected-only queueing correct, tests for cancel, invalid, duplicate, playlist, partial failure | in progress (Add page errors for folder and clip range are now inline banners; the large-playlist, free-space and FFmpeg questions stay dialogs because they need a decision; *Download this* on a link card queues one link; batch result selection still to do) |
-| UI-4 | Downloads and detail inspector: compact list, state hierarchy, bulk actions, inspector (overview, activity, files, settings, advanced) | every lifecycle state clear; actions still call existing controllers; tests for selection, reorder, live updates | in progress (a Details button shows a pane for the selected download, beside the list on windows 1000 px or wider and under it otherwise, hidden by default; the inspector tabs for activity, files, settings and advanced are still to do) |
-| UI-5 | History, Torrents, Feeds, Tools on the shared shell; cross-view search | the 50,000-entry history benchmark does not regress; torrent and RSS behaviour unchanged | in progress (every page now shows its name in the shared top bar, checked by `tests/test_ui_matrix.py`; cross-view search runs through the command palette; the Torrents status line wraps instead of forcing a wide page; History, Torrents and Tools keep their own toolbars, which still need merging into one pattern) |
-| UI-6 | Settings: global defaults separate from per-download properties, searchable groups, safe group resets; absorbs 22b, 27b | settings round-trip tests, reset tests for values and side effects | in progress (searchable groups and per-group "Reset this group" already exist and are tested; Settings now says they are defaults for new downloads and points to Advanced options for one download; still to do: the 22b/27b items) |
-| UI-7 | Qualification: motion, density, colour presets, high DPI, narrow windows, keyboard, screen reader, 200% text, title bars; absorbs 26, 28b | screenshot and accessibility evidence; effects degrade gracefully; no startup regression | in progress (`tests/test_ui_matrix.py` runs every page under all six presets, both densities, 100% and 130% text and a wide and a narrow window, and found the Torrents width problem; still needs the manual passes: high DPI, screen reader, title bars, keyboard walk on Windows) |
+Released: 0.1.0 to 0.1.6. Work after 0.1.6 is on `unstable`, unreleased, in the open pull request to `main` (merged
+by the owner). What has shipped, and every finished task, is in `Changelog.md`; this file lists only what is still open.
 
-Decisions (owner, 2026-12-17): destinations become Add (today's Download page, with a compact "active now" strip),
-Downloads (today's Queue), Torrents, Feeds (new, split out of Torrents), History, Tools, Settings; no separate Overview.
-A download's details open in a hideable side pane (hidden by default, wide windows only), built after the shell and the
-Add flow. The existing density setting (comfortable or compact) stays; it is part of the redesign's test matrix, not removed.
-The reference colour preset is Material 3 Expressive (the default). The other presets get automatic contrast checks only
-and a vibrancy review: Warm Stone + Orange and the other dark presets were reported as washed out and need richer
-accents and less grey surfaces. Done after 0.1.5 (unreleased, confirmed on Windows by the owner: colour fix, halo, menu bar, presets): Stone has a real orange accent on warm surfaces, and Obsidian, Graphite and Midnight have more saturated accents and richer surfaces; the owner still needs to judge them on screen.
+## Do next (in this order)
 
-Guardrails: no giant cards, no animation of long lists or every progress tick, no translucency that lowers contrast,
+1. **F3** the rest of the cloud upload follow-ups (folder picker, byte progress; a real Windows test is the owner's).
+2. the rest of F33 and F35 (per-download proxy override, language for presets)
+   (small, high-value gaps found by the competitor audit of 2026-12-25).
+3. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
+4. **F36, F37** the `.torrent` watch folder and editable category rules, then **F4** once the owner has store accounts.
+5. **E5 to E18** engineering hardening, one small step at a time, never mixed with a feature.
+
+---
+
+# Open tasks
+
+## S. Security and privacy
+
+### S2. RAR passwords typed to `unrar`, not put on its command line
+- **Status:** tested (fake `unrar`), unreleased · **Priority:** soon · **Tags:** (win)
+- **Goal:** other users on the computer cannot read an archive password in the process list.
+- **Open:** no real `unrar` was available in the sandbox. Check once on Windows with a password-protected RAR; a wrong
+  result would show as "password is wrong", not as a leak.
+- **Evidence:** `tests/test_site_tools.py::ArchivePasswordNotOnCommandLineTests`.
+- **Was:** R09, part of P0 #8.
+
+### S3. Connect-time address check for yt-dlp's own connections
+- **Status:** planned · **Priority:** gated · **Tags:** (decide)
+- **Goal:** a name that resolves to an internal address after the check (DNS rebinding) cannot reach the local network
+  through yt-dlp's own requests.
+- **Detail:** redirects are already checked at connect time (`core/net/netpolicy.py`) and yt-dlp's requests are checked
+  just before each request (`core/net/ydl_guard.py`, `tests/test_ydl_ssrf.py`). The rebinding window remains because
+  yt-dlp has no hook for a connect-time check.
+- **Next step:** the owner chooses: patch yt-dlp's socket use, or route yt-dlp through a local checked proxy.
+- **Was:** Audit A, P0 #8, Q21.
+
+### S5. Wrong-password retry behaviour
+- **Status:** planned · **Priority:** later · **Tags:** (decide)
+- **Goal:** state what the intended behaviour is (how many tries, whether to stop the queue item, what the message says)
+  for a wrong login or archive password, then test it.
+- **Was:** part of P0 #8.
+
+### S6. LAN TLS hardening and certificate trust
+- **Status:** in progress · **Priority:** later · **Tags:** (win)
+- **Goal:** HTTPS pairing is hard to misuse: trust steps per system, certificate expiry and renewal tested, a way to
+  trust the self-signed certificate other than comparing the fingerprint by eye.
+- **Was:** P1 #15.
+
+### S7. Login browser clears cookies on close
+- **Status:** implemented, unverified · **Priority:** later · **Tags:** (win)
+- **Goal:** prove that closing the login browser leaves no cookies behind.
+- **Next step:** needs WebEngine and an interactive login to check.
+- **Was:** ledger S04, S05.
+
+### S8. Dependabot alerts on `main` (Pillow, no fix released)
+- **Status:** blocked · **Priority:** soon · **Tags:** (owner)
+- **Finding (2026-12-25):** both open alerts (#1 `uv.lock`, #2 `pyproject.toml`) are the same advisory,
+  GHSA-rr9w-vmjp-9cg9: Pillow's `ImageMath` integer division and modulo can trigger a hardware exception. It affects
+  Pillow 13.0.0 and older, and no patched version exists yet (the newest on PyPI is 13.0.0). The app, its tests and
+  its tools never call `ImageMath`, so the vulnerable code is not reachable.
+- **Next step:** the owner dismisses both alerts on GitHub as "vulnerable code is not actually used", with that reason.
+  When Pillow publishes a fix, raise the pin in `pyproject.toml`, run `uv lock`, keep `revision = 5`, update
+  `docs/THIRD_PARTY.md` and delete this task.
+- **Was:** new.
+
+## C. Correctness and reliability
+
+### C7. Collision tests for Windows junctions and locked files
+- **Status:** in progress · **Priority:** later · **Tags:** (win)
+- **Goal:** the API and the queue pick safe names when a target exists, even through junctions or locked files.
+- **Was:** P1 #18.
+
+### C9. Real power-loss and `fsync` check
+- **Status:** planned · **Priority:** later · **Tags:** (win)
+- **Goal:** confirm on the owner's Windows disk that resume survives a power cut (durable resume is tested with a killed
+  process and injected `fsync` failures, but not with real power loss).
+- **Was:** open part of Q02.
+
+## P. Performance and the download engine
+
+### P7. Engine measurements on a real network and a faster machine
+- **Status:** planned · **Priority:** later · **Tags:** (owner)
+- **Goal:** settle what the sandbox cannot show. Keep-alive connection reuse (one handshake per part) and a dedicated
+  writer thread are analysed in `docs/BENCHMARKS.md` and not built: the localhost benchmark cannot show a gain. Reopen
+  with numbers from a real server and from a machine with more than 2 CPUs (the clean-localhost limit is CPU). The 429
+  scenario now runs 9.0 (64 MiB) to 11.3 (128 MiB) MiB/s with no spread, against an ideal of about 16 that is lost to the
+  server's `Retry-After` waits.
+- **Adaptive engine (audit 2026-12-25):** once real measurements exist, consider per-host learning of the best (not just
+  the allowed) connection count, request sizes that follow throughput and latency, splitting the slow remaining segment
+  so one lagging worker cannot hold up completion, and learned host behaviour that expires and can be reset and
+  explained in the UI. Each step ships only with median and spread against aria2c and curl on the benchmark matrix; a
+  higher connection count is never a goal by itself. Do not chase another project's headline multiplier.
+- **Was:** P2, Q06.
+
+### P4. Per-host speed over time
+- **Status:** planned · **Priority:** later
+- **Goal:** the Diagnostics Center shows bytes per second over time for each host (the total-speed graph already exists).
+- **Was:** open part of R05.
+
+### P5. Real-swarm torrent benchmark
+- **Status:** planned · **Priority:** gated · **Tags:** (owner)
+- **Goal:** a reproducible torrent benchmark on a network the owner controls. Do not tune libtorrent defaults from the
+  unreproduced "1 to 2 vs 5 MB/s" report.
+- **Was:** P3 #44.
+
+## U. UI, UX, accessibility and localization
+
+The redesign is one coherent download workbench built on the existing controllers and core services. It does not rewrite
+the engines, queue model or storage, and adds no WebView, QML or second UI framework. Each phase leaves the app
+launchable, ships as its own small pull request and keeps every page route and shortcut working. Advanced controls are
+grouped, never removed.
+
+**Decisions (owner, 2026-12-17):** destinations are Add (today's Download page, with a compact "active now" strip),
+Downloads (today's Queue), Torrents, Feeds (split out of Torrents), History, Tools, Settings; no separate Overview. A
+download's details open in a hideable side pane (hidden by default, wide windows only). The density setting
+(comfortable or compact) stays and is part of the test matrix. The reference colour preset is Material 3 Expressive
+(the default); the other presets get automatic contrast checks and a vibrancy review.
+
+**Guardrails:** no giant cards, no animation of long lists or every progress tick, no translucency that lowers contrast,
 no setting that is ambiguous between global default and one download, no removed power-user control.
 
-## Status model
+### U1. UI audit and experience specification
+- **Status:** in progress · **Priority:** now · **Tags:** (owner)
+- **Goal:** an inventory of screens, routes, shortcuts, dialogs, settings ownership and duplicated or dead controls, so
+  nothing can disappear by accident.
+- **Open:** the owner's review and the decisions listed at its end.
+- **Was:** UI-0.
 
-Items keep their numbers when others are finished and removed, so there are gaps. Every P0 and P1 item has a **status** (planned, in progress, implemented, tested, verified, blocked), an **owner**
-(you, agent, or a platform test needed), **acceptance** (what makes it finished) and **evidence** (the test, CI run or
-check that shows it). "Implemented" is not "verified": only a CI run or a manual check on the real platform counts.
+### U3. Application shell and navigation
+- **Status:** in progress · **Priority:** soon
+- **Goal:** sidebar, page headers, global search entry, primary Add Download action and feedback placement, with all
+  pages reachable, valid shortcuts, no duplicated navigation state and screenshots at normal and narrow widths.
+- **Open:** resize behaviour while dragging on real Windows. (The Windows highlight bug is B3.)
+- **Was:** UI-2.
 
-## P0. Release and platform reliability (do first)
+### U4. Add and Analyse workflow
+- **Status:** in progress · **Priority:** soon
+- **Goal:** URL entry, batch analysis, result selection, advanced options disclosure, destination and filename summary
+  and one queue action; single and batch flows work, selected-only queueing is correct, with tests for cancel, invalid,
+  duplicate, playlist and partial failure.
+- **Open:** batch result selection. (The dialogs that should become inline questions are U9.)
+- **Was:** UI-3.
 
-| # | Item | Status | Owner | Acceptance | Evidence / note |
-|---|------|--------|-------|-----------|-----------------|
-| 4 | Prove the signed-update path | implemented | you + CI | the app verifies the signature (done, `core/system/release_signature.py`, tested with fakes); still to do: the first real signature. Publish 0.1.3, then check for an update from 0.1.2 and confirm the prompt says the checksums carry a valid signature; confirm the SBOM and the frozen build with the sigstore data files in CI; record exact FFmpeg, aria2c and Deno versions and hashes | 0.1.2's signature uses cosign 2's old layout and cannot be read; the workflow now pins cosign 3 |
-| 5 | Python 3.12 on CI | planned | CI | a first green CI run on 3.12 (Linux) and Windows on 3.12 | Python range is 3.12 to 3.13 for source installs; packaged builds ship 3.13 |
-| 6 | Packaged-app smoke test in CI | in progress | agent | build, run `--help` and `--db-check` (done), a window self test (`--self-test`: required packages, bundled icon and extension, settings, tools, main window built and every page shown, offscreen; added, informational until it passes on a runner), first-run config, update path, clean shutdown; the same on macOS and Linux builds | `tests/test_selftest.py`; Windows build step `Self test of the packaged program` |
-| 7 | Windows pass (Mica/acrylic, title bar, 125–200% DPI, token file ACL) | planned | platform test | checked by eye and by test on Windows 10 and 11 | only verified on Linux so far |
-| 8 | Security leftovers | in progress | agent | see the list below | LAN TLS exists (see P1 #15) |
+### U5. Downloads list and detail inspector
+- **Status:** in progress · **Priority:** soon
+- **Goal:** compact list, clear state hierarchy, bulk actions and an inspector (overview, activity, files, settings,
+  advanced); actions still call the existing controllers; tests for selection, reorder and live updates.
+- **Open:** the inspector tabs for activity, files, settings and advanced.
+- **Audit additions (2026-12-25):** a column chooser (show, hide, reorder, resize), per-item duration, average and peak
+  speed with a small speed graph, the source page in the properties, and a `Missing` state with "Locate file..." that
+  reconnects a history entry to a moved file (needs a path-change test with the history and queue databases).
+- **Was:** UI-4.
 
-Security leftovers under #8: DNS rebinding is already stopped for redirects (the address the socket really reached is
-checked after connecting, `core/net/netpolicy.py`); what is left is the first host of a link and yt-dlp's own
-connections. Policy decided and done for the API: links that point inside the network are refused from paired phones
-and the browser extension unless the setting `api_allow_local_links` is on; the desktop user and the main token may
-use them. Still open: the same check at connect time for yt-dlp's own connections; RAR password (`unrar` still takes `-p`; needs a
-real `unrar` to test a stdin route, none is installed here); wrong-password retries (state what the intended
-behaviour is first); OS keyring for saved logins (decide migration and export first).
+### U6. History, Torrents, Feeds and Tools on the shared shell
+- **Status:** in progress · **Priority:** later
+- **Goal:** one toolbar and layout pattern across these pages; the 50,000-entry history benchmark does not regress;
+  torrent and RSS behaviour unchanged.
+- **Open:** History, Torrents and Tools keep their own toolbars; merge them into one pattern.
+- **Was:** UI-5.
 
-## P1. Prove what is built, and harden the API
+### U7. Settings: defaults separate from per-download properties
+- **Status:** in progress · **Priority:** later
+- **Goal:** global defaults are clearly separate from one download's properties; searchable groups; safe group resets;
+  round-trip and reset tests.
+- **Open:** the scope labels (U11).
+- **Was:** UI-6, 22b, 27b.
 
-| # | Item | Status | Owner | Acceptance | Evidence / note |
-|---|------|--------|-------|-----------|-----------------|
-| 10 | Accessibility testing | planned | platform test | NVDA and Narrator walk of the main pages; 200% text; Windows high contrast; focus-order walk; tests for status glyphs and reduced motion; Settings horizontal scroll at 700 px | contrast and names are tested automatically; the rest is not |
-| 12 | Web console on a real phone | planned | platform test | works at 360 px on iOS and Android browsers | CSS only so far |
-| 13 | Screenshot check: implemented (informational for two or three releases, then blocking for the main pages only) | implemented | agent | before blocking: region-based comparison or crops of key controls, not only a mean over sampled pixels | the mean-difference check can miss a clipped label |
-| 14 | API hardening as one task | implemented | agent | per-token requests per minute, links per minute, queue cap, expensive-operation limit (done); configurable in settings (done); tests for the limiter, the service and over the wire, plus shutdown with an idle client and with a request finishing during the drain (done); separate drain times (window 2 s, headless 10 s) and shutdown with a request waiting on the GUI thread are tested (done); still to do: request timeouts per route (a stalled client is already cut off after 15 s; a timeout cannot cancel work already started, so this needs a decision on what a timed-out request should do) | `tests/test_api_limits.py` (22 tests); not yet verified in CI or on Windows |
-| 15 | LAN TLS: hardening, certificate trust UX, platform checks | in progress | agent + platform test | trust steps documented per system; expiry and renewal tested | HTTPS pairing and certificate renewal exist; `@lan` now also accepts 100.64.0.0/10 (Tailscale, carrier-grade NAT), tested |
-| 18 | Folder and file collision tests for the API | in progress | agent | done: `tests/test_collisions.py` (taken names, hidden names, links including dangling ones, reserved and path-like names, read-only folder, the overwrite rule written in its docstring); a folder path that is an existing file is tested; still to do: Windows junctions and locked files (platform test) | arbitrary absolute folders are allowed on purpose; a link in the target name is now treated as taken |
+### U8. UI qualification
+- **Status:** in progress · **Priority:** later · **Tags:** (win)
+- **Goal:** motion, density, colour presets, high DPI, narrow windows, keyboard, screen reader, 200% text and title bars
+  with screenshot and accessibility evidence; effects degrade gracefully; no startup regression.
+- **Open:** manual passes on Windows: high DPI, screen reader, title bars, keyboard walk.
+- **Was:** UI-7.
 
-## P2. UX gaps (user-visible polish)
+### U9. Inline questions instead of dialogs
+- **Status:** planned · **Priority:** later · **Tags:** (decide)
+- **Goal:** the large-playlist, WebM-thumbnail, dry-run, free-space, FFmpeg and invalid-folder questions move into the
+  Add flow, which needs a design for an in-page question. "No links" and "still checking" are already notices.
+- **Was:** item 24.
 
-Still open (each is mapped to a UI phase above, not a separate project):
+### U10. Colour presets, motion and dialog style by eye
+- **Status:** in progress · **Priority:** later · **Tags:** (owner)
+- **Goal:** the owner judges the presets on screen. Done after 0.1.5 and confirmed on Windows: Stone has a real orange
+  accent on warm surfaces; Obsidian, Graphite and Midnight have more saturated accents and richer surfaces.
+- **Open:** a motion pass; dialogs and the first-run tour in card style; the remaining presets checked by eye.
+- **Was:** item 26, part of UI-1.
 
-22b. "Reset this group" for the other pages (Appearance, Automation, General, Notifications): their controls act at
-    once somewhere else, so each needs a "set to default" function before a reset can be offered.
-24. Inline warnings instead of dialogs before queuing: "no links" and "still checking" are notices now; the large
-    playlist, WebM thumbnail, dry-run, free-space and invalid-folder questions are still dialogs because they ask
-    for a decision and need a design for an in-page question.
-25b. Quick download on a link card (needs a way to queue one link of a batch).
-26. Look: motion pass; dialogs and the first-run tour in card style; check the other colour presets by eye (needs a
-    person looking at the screen).
-27b. "?" help on the remaining advanced-only controls.
-28b. i18n: sizes and speeds with the locale's decimal mark (they are shared with the API and the CLI, which must stay
-    in English form), a right-to-left review by someone who reads it.
+### U11. Settings scope labels
+- **Status:** planned · **Priority:** later
+- **Goal:** every setting says whether it is global, a queue default or per download.
+- **Was:** R15.
 
-## P3. Features, by value for effort
+### U12. Accessibility testing with real tools
+- **Status:** planned · **Priority:** later · **Tags:** (win)
+- **Goal:** an NVDA and Narrator walk of the main pages; 200% text; Windows high contrast; focus-order walk; tests for
+  status glyphs and reduced motion; Settings horizontal scroll at 700 px. Contrast and names are already tested
+  automatically.
+- **Was:** P1 #10; `docs/ACCESSIBILITY.md`.
 
-Done (code and tests; see `Changelog.md`): 32 CLI `--json` for downloads and `--dry-run`; 33 retry with a new link;
-34 torrent scan state in the list; 36 and 48 activity timeline including redirects and mirror changes (window view
-exists); 37 speed graph; 38b pairing management; 39 RSS feeds for videos and audio; 40 post-processing runs on its own
-background pool; 42 login preflight in `--dry-run --json`; 45 optional folders by file type; 46 duplicate and
-conflict dialog plus filename preview; 47 bandwidth presets; 49 queue export and import; 51 queue filter by
-destination, tray notification throttle, duplicate detection by file hash; one-link quick download; atomic writes for
-exports; age rules and a quarantine folder for stale partial files; bundled-binary inventory tool (release step open).
+### U13. Web console on a real phone
+- **Status:** planned · **Priority:** later · **Tags:** (win)
+- **Goal:** the console works at 360 px on iOS and Android browsers (CSS only so far).
+- **Was:** P1 #12.
 
-Still open:
+### U14. Locale decimal marks and right-to-left review
+- **Status:** planned · **Priority:** later · **Tags:** (decide)
+- **Goal:** sizes and speeds use the locale's decimal mark on screen (a display-only layer; the API and the CLI stay in
+  English form), and someone who reads a right-to-left language reviews the layout.
+- **Was:** item 28b, part of Q21.
 
-30. **Browser extension:** quality picker (needs a quality field in the add-download API), Firefox build and store
-    listings (need Firefox and your developer accounts), capture while the app is closed, cancel after the native
-    round trip. Done: send all tabs, alarm-based badge reset.
-31. **Web console:** settings editing (left out on purpose: a stolen token should not change app behaviour) and live
-    updates over SSE. Done: read-only Torrents and History views.
-41. **Hardware-encoder choice** (NVENC, Quick Sync, VAAPI) in presets and post rules, with software fallback. Needs
-    matching hardware to test.
-44. **Benchmarks:** two reproducible scripts exist (`benchmarks/`); a real-swarm torrent benchmark needs a network
-    you control. Do not tune libtorrent defaults from the unreproduced "1 to 2 vs 5 MB/s" report.
-51. **Smaller ideas still open:** global search across queue and history; automatic cleanup of stale partial files (done: opt-in setting, manual stays default)
-    and sidecars (the manual partial-file cleanup exists); first-run dependency wizard.
+### U15. Translation catalogues and a language selector
+- **Status:** deferred · **Priority:** gated · **Tags:** (decide)
+- **Goal:** Qt's translator and Linguist workflow (no new library), a build step that extracts `.ts` files, loading the
+  chosen `.qm` at start and a language box in Settings. See the research note "Translation".
+- **Was:** item 55, Q16, decision D4.
 
-### New or sharpened items from the 2026-12-17 plan
+### U16. Queue UX extras
+- **Status:** planned · **Priority:** later
+- **Goal:** optional mini progress window, Windows taskbar progress with a fallback elsewhere, a sortable scheduler
+  table, a bounded size preflight when adding many links, opt-in sounds.
+- **Audit additions (2026-12-25):** quick controls for the number of parallel downloads and the speed limit in the status
+  area with a visible "limit active" mark; an optional "remove finished entries from the active list" and a retention
+  period for finished task records (the file and the history entry stay); per-item rename and queue choice when adding a
+  batch; progress refreshes stay adaptive and cheap.
+- **Was:** Q15.
 
-- **P1 security and trust:** connect-time check for yt-dlp's own connections (see #8; test the real networking path);
-  API timeout and cancellation semantics with an operation ID and status lookup; saved-login storage on Linux and macOS
-  (research, migration and failure behaviour first); RAR password handling
-  (document the limit if no safe interface exists); bundled-binary inventory (the tool exists: `tools/binary_inventory.py`; fill the sources file and run it in the release
-  workflow).
-- **P2 features:** global search across Queue and History (privacy rules kept, debounced); safe cleanup of stale
-  partial files and sidecars (a manual "Clean Up Partial Files" with a list, confirmation, an age rule and a `_stale` quarantine now exists in Tools;
-  still open: sidecar files and any automatic run, which stays off by default); first-run dependency and capability wizard
-  built on the Diagnostics Center; remaining Settings reset groups (inside UI-6).
-- **P3 companion:** extension quality picker (API contract first), Firefox build and store preparation (owner
-  publishes), capture while the app is closed, web console SSE (read-only), hardware encoders (needs hardware),
-  reproducible torrent benchmark (no libtorrent tuning before it).
+## F. Features
 
-Execution order: 0.1.4 release proof; roadmap reconciliation; UI-0 to UI-7 in order; security and reliability work
-alongside where practical (an immediate exposure is never held back for the UI); then binary inventory, global search
-and cleanup; then extension and web console; then hardware encoders and the benchmark.
+### F2. Site grabber projects
+- **Status:** tested (one part open), unreleased · **Priority:** later
+- **Open:** ticked links still join the normal batch; a visible queue group for one scan needs a group ID in the add
+  flow.
+- **Evidence:** `tests/test_grabber_projects.py`, `tests/test_grabber_dialog_projects.py`, `tests/test_grab_api.py`
+  (hostile redirects: other host, outside the folder, non-web scheme, login not sent to the target, a failing scope
+  check refuses).
+- **Was:** Q07.
 
-## P4. Large or decision-gated
+### F3. Cloud upload follow-ups (rclone)
+- **Status:** in progress · **Priority:** soon · **Tags:** (win)
+- **Open:** a folder picker that browses the cloud; byte-by-byte upload progress (rclone's own progress is not read yet;
+  the queue shows uploading, uploaded or failed); a real Windows test of the upload.
+- **Was:** item 54, R13.
 
-52. Site grabbing. Recursive part done after 0.1.5: the grabber follows links up to two pages deep with a page limit, can stay on the site or below the start folder, follows robots.txt by default, waits between requests, and reports what it read, skipped and could not open (`crawl_site`, standard library only, no new dependency). Script-rendered pages are done too, without a new library or a download: "Run the page's scripts" opens each page in the already-installed Edge, Chrome, Chromium or Brave, hidden, with a throw-away profile, via `core/net/rendered_page.py` (standard library only; Edge ships with Windows 10 and 11). It keeps the app's rule against private addresses unless a proxy is set. Not covered: pages that need a sign-in (the profile is empty on purpose) and pages that load links only after a click or scroll.
-53. Plugin interface (decide D3).
-54. Cloud destinations.
-55. Translation catalogues and a language selector (on hold, D4; U10 groundwork comes first).
-56. SQL-backed history and statistics: measured and closed. History has been stored in SQLite (`mdu.sqlite3`, WAL, indexes on
-    URL and status) since the migration from JSON. `benchmarks/benchmark_history_storage.py` on the 20,000-row cap: full save
-    about 90 ms, load about 50 ms, one append about 1 ms; the page benchmark (`benchmark_history.py`) shows search and filter
-    near 0.2 s at 50,000 rows. No further change is worth the risk; revisit only if a real slowdown is reported.
+### F4. Browser extension
+- **Status:** planned · **Priority:** gated · **Tags:** (owner)
+- **Goal:** quality and stream picker (needs a quality field in the add-download API first), capture of all links, images
+  and videos, an accept-then-cancel handshake so a browser download is cancelled only after the app accepts it,
+  queueing links while the app is closed with a retry state in the popup, Firefox build and store listings (the owner's
+  developer accounts).
+- **Audit additions (2026-12-25):** a "media on this page" panel (videos, audio, images with titles, sizes and formats),
+  the chosen quality sent to the app instead of just the page URL, optional capture of a stream the page already loaded
+  when yt-dlp does not support the page, overlay controls (move, compact mode, size, hide in fullscreen), a popup that
+  shows plainly whether takeover, video capture and cookie transfer are on, and "never capture this site" in the
+  right-click menu. Guardrails: explicit allow and deny lists, cookie access stays opt-in and per download, no capture
+  of general browsing traffic.
+- **Was:** item 30, Q10, R12.
 
-## Not planned
+### F5. Web console: live updates and settings
+- **Status:** deferred · **Priority:** later
+- **Goal:** server-sent events instead of polling (every 2 s while visible; wait until polling shows a cost). Settings
+  editing is left out on purpose: a stolen token should not change app behaviour.
+- **Was:** item 31.
 
-Mobile app, visual crop and trim editor, built-in torrent search. (`OPTIONS` returns 501 on purpose; HTTP and HTTPS
-are treated as the same link for the duplicate warning on purpose.)
+### F6. Hardware-encoder choice
+- **Status:** planned · **Priority:** gated · **Tags:** (win)
+- **Goal:** NVENC, Quick Sync, VAAPI or VideoToolbox in presets and post rules, with the software fallback (the only
+  part tested). Needs matching hardware.
+- **Was:** item 41.
 
-## Decisions and status after 0.1.5 (owner notes)
+### F7. Global search across queue and history
+- **Status:** in progress · **Priority:** later
+- **Goal:** one search over queue and history with the privacy rules kept and debounced input.
+- **Was:** part of item 51.
 
-- Done, unreleased: first-run helper-tool wizard (winget install of chosen tools plus user PATH), automatic stale-partial cleanup setting (manual default), batch result selection, Details pane tabs, nav highlight fix for compact density.
-- Dependabot: `dependabot.yml` has no requirements-server entry; the stale branches were deleted by the owner.
-- Python 3.12 on Linux: the old segfault in `test_ui_kit_components` did not reproduce under gdb or a core-dump run, and the Linux 3.12 job has passed since commit 99b8ea2 (cause unknown; the temporary debug workflow is removed). 3.12 stays supported; if the crash comes back, 3.12 support is dropped (owner approved).
-- Narrow windows: `tests/test_ui_matrix.py` already checks every page at 760 px, 6 presets, 2 densities and 130% text; a by-eye pass on a real Windows screen is still the owner's.
-- Done after 0.1.5: History, Torrents and Queue toolbars share one "More" overflow button helper (`more_button`); 22b: "Reset this group" now also on Appearance, Automation, Notifications and General (light/dark, commands, webhook, folders, server address and hotkey are never reset); 27b: "?" help on retries, stall timeout, virus scan, free space, duplicates, fragment downloads, IP version and user agent.
-- Owner decisions recorded: SQL history first (measured, closed); SFTP, cloud destinations, plugins, translation and site grabbing each need a short research note and the owner's approval before any library is added; plugins wait for an API-stability promise.
-- Owner-only items: merge PR #40, tag and release, click update-to-latest once to test the install step, macOS and Linux desktop checks, a real-swarm torrent benchmark, Firefox build and store listings, real binaries plus `packaging/binaries.sources.json` for the inventory check, extension quality-picker API field.
-- Owner still to check: update-to-latest through the signature prompt.
+### F8. Multi-mirror downloads
+- **Status:** planned · **Priority:** later
+- **Goal:** probe that mirrors are identical, then spread ranges across them.
+- **Was:** Q12.
+
+### F9. Segmented FTP and FTPS
+- **Status:** planned · **Priority:** later
+- **Goal:** segments for servers that support REST, with a single-stream fallback.
+- **Was:** Q13.
+
+### F10. Hugging Face provider
+- **Status:** planned · **Priority:** later
+- **Goal:** model and dataset picker, quantization choice, SHA verification. The token is never put in URLs, logs or
+  state and is never sent to CDN hosts.
+- **Audit addition (2026-12-25):** use the digest the source publishes (Hugging Face LFS metadata) as the expected hash,
+  tagged as "published by the source", see F41.
+- **Was:** Q14.
+
+### F11. Archive and scan polish
+- **Status:** planned · **Priority:** later
+- **Goal:** RAR5 and Zstd edge cases, a custom scanner command, a clear "scanner unavailable" policy, one
+  post-processing event format.
+- **Was:** Q11.
+
+### F12. Direct LAN transfer between devices
+- **Status:** planned · **Priority:** gated · **Tags:** (decide)
+- **Goal:** only after a written threat model (device identity, consent, revocation) and a small first scope.
+- **Was:** Q17.
+
+### F13. Dedicated HLS/DASH engine
+- **Status:** planned · **Priority:** gated
+- **Goal:** only if real yt-dlp gaps appear.
+- **Was:** Q20.
+
+### F14. Plugin interface
+- **Status:** planned · **Priority:** gated · **Tags:** (decide)
+- **Goal:** see the research note "Plugins". Recommendation: wait; the post-download command covers most uses.
+- **Was:** item 53, decision D3.
+
+### F15. SFTP destination
+- **Status:** planned · **Priority:** gated · **Tags:** (decide)
+- **Goal:** see the research note "SFTP destination".
+- **Was:** research note.
+
+### F33. Per-domain proxy policy: what is left
+- **Status:** planned · **Priority:** later
+- **Goal:** the policies, per-site rules, global default and safe failover are done (see Changelog). Left: a per-download
+  override in the queue item's menu (the queue item already honours a `proxy_policy` field, nothing in the window sets
+  it yet) and proxy health scored by latency and throughput as well as success (it only counts failures now).
+- **Evidence needed:** a UI test that the override reaches the item and its timeline; a test that a slower proxy is
+  ordered after a faster one in a group.
+
+### F35. Audio language: what is left
+- **Status:** planned · **Priority:** later
+- **Goal:** the audio language box, several tracks in one file, 8K and HDR names are done (see Changelog). Left: the
+  language choice does not apply to the quality presets ("Best compatibility", "4K" and so on) or to a custom format
+  selector, and there is no way to say "keep every language the video offers" (yt-dlp has no per-language "best"
+  selector, so it needs the format list at queue time); HDR10+ is only named when the site says so, and the saved file is
+  not checked with ffprobe.
+- **Evidence needed:** tests with fixture format lists for presets and "all languages"; an ffprobe check of the saved
+  file's colour transfer in the finished-item details.
+
+### F36. Torrent watch folder and "stop when enough seeders"
+- **Status:** planned · **Priority:** later
+- **Goal:** a folder that is watched for new `.torrent` files, added automatically (with an optional approval step and
+  the file moved or renamed after adding); a seeding rule that stops when N other seeders are present; seeders shown apart
+  from peers and bytes uploaded in this session; one switch that turns torrent intake off without touching existing data.
+- **Rules:** a watched file is size-capped and parsed as untrusted data; the existing torrent path rules apply.
+- **Was:** competitor audit 2026-12-25 (P1.8).
+
+### F37. Editable categories and destination rules
+- **Status:** planned · **Priority:** later
+- **Goal:** user-made categories, rules by site, file-name pattern or regular expression (not only the extension), a
+  default folder with categories switched off, and an optional temporary staging folder from which a file is moved to
+  its final place only after verification; "delete after success" stays a separate, visible choice.
+- **Rules:** a regular expression is length-limited and run with a time bound; destinations stay inside folders the user
+  chose (the existing path-safety checks apply).
+- **Was:** competitor audit 2026-12-25 (P1.7).
+
+### F38. Portable in-progress jobs and IDM import
+- **Status:** planned · **Priority:** later · **Tags:** (decide)
+- **Goal:** export one in-progress job with its partial data, validators and finished ranges, and import it on another
+  computer, resuming only when the source identity and validator still match; import an IDM `.ef2` list (entries whose
+  file is already present can be imported as finished).
+- **First step:** a research note on the real `.ef2` format and on how much of it can be read reliably; without a
+  documented format, ship only the portable job. Nothing is imported or executed from the file beyond URLs, names and
+  folders, which go through the normal add path.
+- **Was:** competitor audit 2026-12-25 (P1.6).
+
+### F39. Debrid provider (one first)
+- **Status:** planned · **Priority:** gated · **Tags:** (decide)
+- **Goal:** a small provider interface and one debrid service behind it (account token, link resolution, transfer status,
+  quota and expiry, expired-link handling), so more services are added as adapters, not scraping.
+- **Gate:** the owner picks the first service and has an account to test with; a research note covers its API terms and
+  how the token is stored (the keychain from S4, never in URLs or logs). Same design review as F14 before any plugin API.
+- **Was:** competitor audit 2026-12-25 (P1.2).
+
+### F40. Gallery downloads through `gallery-dl`
+- **Status:** planned · **Priority:** gated · **Tags:** (decide)
+- **Goal:** an optional provider for image sites and albums that understands pagination and album structure (the site
+  grabber only finds links on one page): preview of what was found, filters, naming templates, queueing.
+- **Gate:** a new dependency, so a research note (licence, size, how often it breaks with site changes, running it as a
+  separate process with a checked folder) and the owner's approval come first.
+- **Was:** competitor audit 2026-12-25 (P1.3).
+
+### F41. Digests published by the source
+- **Status:** planned · **Priority:** later
+- **Goal:** use a checksum the source itself publishes (GitHub release asset digests, Hugging Face LFS metadata, Metalink
+  hashes, checksum files) as the expected hash, and show where it came from; keep it apart from a hash the user typed.
+  Completion shows distinct states: downloaded, verifying, verified, mismatch, could not be verified.
+- **Rules:** a digest fetched from the same host over the same connection is labelled as not independent proof; a mismatch
+  re-fetches only if the validators allow it, otherwise restarts the file.
+- **Was:** competitor audit 2026-12-25 (P0.4).
+
+### F16. Cloud destinations beyond rclone
+- **Status:** planned · **Priority:** gated · **Tags:** (decide)
+- **Goal:** only after a clear credential and delete-after-upload design.
+- **Was:** Q19.
+
+## A. API, command line and MCP
+
+### A2. Per-route API timeouts and operation IDs
+- **Status:** planned · **Priority:** later · **Tags:** (decide)
+- **Goal:** a stalled client is already cut off after 15 s, but a timeout cannot cancel work that has started. Decide what
+  a timed-out request should do, then add per-route timeouts and an operation ID with a status lookup for slow requests.
+- **Was:** ledger E, part of R17.
+
+### A5. MCP stdio server handles one request at a time
+- **Status:** planned · **Priority:** soon
+- **Goal:** a long `wait_for_download` must not block other requests; needs a threaded reader and ordered writes.
+- **Was:** open part of Q08.
+
+### A7. Stable `--cli --json` schema, `--ctl` for torrents
+- **Status:** planned · **Priority:** later
+- **Goal:** the older `--cli` mode keeps its own JSON document and exit codes; give it a schema test, and add torrent
+  commands to `--ctl`.
+- **Was:** open part of Q09.
+
+## R. Release, packaging and platform checks
+
+### R1. Prove the signed-update path
+- **Status:** implemented · **Priority:** now · **Tags:** (owner) (win)
+- **Goal:** the in-app update prompt says the checksums carry a valid signature, from a real signed release.
+- **Open:** click "update to latest" once from an older build; confirm the SBOM and the frozen build with the sigstore
+  data files in CI; record exact FFmpeg, aria2c and Deno versions and hashes.
+- **Evidence:** `tests/test_release_signature.py`, `docs/RESEARCH_SIGSTORE.md`.
+- **Was:** P0 #4, ledger B.
+
+### R2. Python 3.12 on CI
+- **Status:** in progress · **Priority:** soon · **Tags:** (decide)
+- **Goal:** a green CI run on 3.12 for Linux and Windows. The source range is 3.12 to 3.13; packaged builds ship 3.13.
+- **Detail:** Linux 3.12 has passed since 2026-12-19 after a long run of a segfault in `test_ui_kit_components` that never
+  reproduced under gdb. Windows on 3.12 is not in the matrix yet. If the crash returns, 3.12 support is dropped (owner
+  decision).
+- **Was:** P0 #5.
+
+### R3. Packaged-app smoke test in CI
+- **Status:** in progress · **Priority:** soon
+- **Goal:** build, run `--help` and `--db-check` (done), a window self test (`--self-test`, offscreen: required
+  packages, icon, extension, settings, tools, main window built and every page shown; informational until it passes on
+  a runner), first-run config, update path and clean shutdown; the same on the macOS and Linux builds.
+- **Evidence:** `tests/test_selftest.py`; Windows build step "Self test of the packaged program".
+- **Was:** P0 #6, ledger "Phase 6".
+
+### R4. Windows pass
+- **Status:** planned · **Priority:** soon · **Tags:** (win)
+- **Goal:** Mica or acrylic, title bar, 125 to 200% DPI, token file ACL, checked by eye and by test on Windows 10 and 11.
+  Verified so far on Linux and by the owner's screenshots only.
+- **Was:** P0 #7.
+
+### R5. macOS and Linux desktop checks
+- **Status:** planned · **Priority:** later · **Tags:** (win)
+- **Goal:** a real check of the macOS and Linux builds by hand (today only the CI build and the sandbox).
+- **Was:** last-verified table.
+
+### R6. Packaging and code signing
+- **Status:** planned · **Priority:** gated · **Tags:** (owner)
+- **Goal:** Windows installer or MSI, macOS Intel and Linux packages, a publisher certificate. A platform is advertised
+  only after a real smoke test.
+- **Audit additions (2026-12-25):** Linux first: AppImage, `.deb` and `.rpm` with a desktop entry, icon, tray behaviour
+  and file associations, tried on Ubuntu or Debian, Fedora and Arch under X11 and Wayland, before Flatpak or the
+  native-messaging question for sandboxed browsers; a Scoop manifest next to the existing Winget one.
+- **Was:** Q18.
+
+### R7. Binary inventory with real binaries
+- **Status:** in progress · **Priority:** gated · **Tags:** (owner)
+- **Goal:** fill `packaging/binaries.sources.json` (not created yet), put real binaries in `bin/` for a build and run
+  `tools/binary_inventory.py check` in the release workflow. The tool exists.
+- **Was:** R11, part of P3.
+
+### R10. Check the keychain for saved logins on real systems
+- **Status:** planned · **Priority:** soon · **Tags:** (mac) (linux) (owner)
+- **Goal:** the keychain code for saved logins (built in S4, tested with a fake keychain only) is checked against a
+  real macOS Keychain and a real Linux Secret Service, and in the frozen build (self test line "login storage" must say
+  keychain). Also open: the torrent proxy password still uses the older file form on macOS and Linux.
+- **Was:** S4.
+
+### R9. Tick pre-release on 0.1.6
+- **Status:** planned · **Priority:** now · **Tags:** (owner)
+- **Goal:** release housekeeping that only the owner can do on GitHub.
+- **Was:** new.
+
+## E. Engineering: tests, CI and code structure
+
+Long-term work; do one small step at a time, with tests first, and never mixed with a feature.
+
+### E5. Import seams
+- **Status:** planned · **Priority:** later
+- **Goal:** tests patch names on `ui/main.py` (its re-exports are listed in `__all__`) through `tests/main_patch.py`.
+  Introduce explicit service bundles (settings reader, update service, queue factory, dialogs, clock) passed into the
+  window and controllers; migrate tests area by area; then remove `main_patch` and the re-exports.
+- **Was:** S01 (audit).
+
+### E7. Large modules
+- **Status:** planned · **Priority:** later
+- **Goal:** do not split blindly: write a responsibility map first, extract pure logic, keep a facade. Candidates:
+  `queue_manager.py` (3.3k lines), `core/base.py` (2.8k), `system/integration.py` (2.5k plus the new grabber routes),
+  `torrent.py` (2.3k), `core/utils.py` (2.0k), `lists_history.py`, `options_panel.py`, `dialogs_playlist.py`.
+- **Was:** S03 (audit).
+
+### E8. Large test files
+- **Status:** planned · **Priority:** later
+- **Goal:** split `test_direct_files.py`, `test_integration.py`, `test_torrents.py` and `test_media_processing.py` by
+  failure domain, with shared servers and fixtures in small support modules.
+- **Was:** S04 (audit).
+
+### E9. Types beyond `src/core`
+- **Status:** planned · **Priority:** later
+- **Goal:** mypy covers core-facing tests and Qt-free UI contracts, then controllers; run a
+  POSIX-platform pass besides `win32` (46 platform-specific errors today in six files); replace `dict[str, Any]` internal contracts with dataclasses or `TypedDict`.
+- **Was:** S05 (audit).
+
+### E11. Pull-request checks
+- **Status:** planned · **Priority:** later · **Tags:** (owner) (decide)
+- **Goal:** safe read-only `pull_request` runs for tests and quality, once the owner decides that pull requests (not
+  only `unstable` pushes) should be tested. Keep `pull_request_target` away from untrusted code. The `main` branch rule
+  is the owner's. Investigate why the label workflow (`pr.yml`) shows a startup failure.
+- **Was:** S07 (audit).
+
+### E12. Coverage
+- **Status:** planned · **Priority:** later
+- **Goal:** only ever raise the floor (now 68%; the full run measures 70%). The weakest files are the UI dialogs and
+  controllers: `ui/selftest.py` (0%, only run in the frozen build), `ui/toolkit/ui_gallery.py`, `history/extractor_info.py`
+  (11%), `dialogs/browser_login.py`, `dialogs_cookies.py`, `dialogs_deps_sites.py`, `controllers/update.py` (35%).
+  Add direct tests there, then raise the floor by the gain.
+- **Was:** S08 (audit).
+
+### E14. Screenshot checks by region
+- **Status:** planned · **Priority:** later
+- **Goal:** the screenshot check is informational. Before it blocks (main pages only, after two or three releases),
+  compare regions or crops of key controls, not a mean over sampled pixels (which can miss a clipped label).
+- **Was:** P1 #13, R16.
+
+### E16. Settings round-trip gaps
+- **Status:** planned · **Priority:** later
+- **Goal:** `tests/test_settings_roundtrip.py` covers apply, save, apply (every quality preset, a stale preset name, every
+  saved key known to `validate_settings`); still missing: the GUI persistence of queue limits (the export round trip is
+  tested).
+- **Was:** ledger P02, P03, P06, P07, P04.
+
+## D. Documentation
+
+### D4. Licence texts for bundled binaries
+- **Status:** in progress · **Priority:** later
+- **Goal:** packages are listed in `docs/THIRD_PARTY.md` and binary licences are named, not bundled as text; ship the
+  texts with the binaries.
+- **Was:** ledger "Third-party notices".
+
+## B. Reported bugs
+
+Closed unless a report brings one back; do not spend time re-tracing old IDs.
+
+### B1. Playlist misbehaviour
+- **Status:** planned · **Priority:** gated
+- **Detail:** no failing case found. Needs a report with a playlist link that misbehaves.
+- **Was:** ledger Q18 (playlist).
+
+### B2. Repeat requests and a disputed report
+- **Status:** planned · **Priority:** gated
+- **Detail:** both need steps to reproduce.
+- **Was:** ledger U06, D02.
+
+### B3. Navigation highlight on Windows
+- **Status:** planned · **Priority:** soon · **Tags:** (win)
+- **Detail:** the oval highlight is drawn with a rectangular shadow. Fix and add a screenshot check.
+- **Was:** part of UI-2.
+
+---
+
+# Reference
+
+## Rules for the engine and quality work
+
+- Every engine change needs a recorded baseline, a checksum check and a tested fallback. No tuning from anecdotes.
+- Behaviour is implemented independently; no code is copied from other projects. The project is GPL-3.0-or-later, so any
+  new dependency needs a licence check and a research note.
+- A higher connection cap is opt-in and learned per host; it is never the default.
+- Localhost numbers are labelled as localhost and never presented as internet speed.
+
+**Not copied on purpose:** a rewrite in another language, 32 connections by default, HTTP/3 by default, a new HLS/DASH
+engine, automatically trusted LAN devices, cloud upload before a safe credential lifecycle, visual effects that cost
+accessibility, and platform claims based only on a CI artifact.
+
+**Not planned:** mobile app, visual crop and trim editor, built-in torrent search. (`OPTIONS` returns 501 on purpose;
+HTTP and HTTPS are treated as the same link for the duplicate warning on purpose.)
+
+## Decisions and owner-only items
+
+Settled (history is in `Changelog.md`): Python 3.12 stays supported (R2); SQL history was measured and closed;
+Dependabot's yt-dlp pin is a floor (`>=`) with `uv.lock` fixing the version; narrow windows are covered by
+`tests/test_ui_matrix.py`.
+
+Needs the owner:
+- Merge the open pull request from `unstable`; set the `main` branch rule (require a pull request, no bypass) (E11).
+- Dismiss the two Pillow Dependabot alerts with the reason in S8; tick pre-release on 0.1.6 (R9).
+- Click "update to latest" once from an older build (R1).
+- Real Windows tests: rclone upload (F3), a password-protected RAR (S2), power loss (C9), the Recycle Bin move (C6, retired); macOS and Linux desktop checks
+  (R5); a real-swarm torrent benchmark (P5).
+- Firefox and Chrome store listings and the extension quality-picker API field (F4); real binaries plus
+  `packaging/binaries.sources.json` (not created yet) (R7).
+- Decisions: connect-time address check (S3); wrong-password behaviour (S5); per-route API
+  timeouts (A2); SFTP (F15), plugins (F14), translation (U15); in-page questions (U9); right-to-left review (U14);
+  default connection cap (stays opt-in unless a benchmark on real hosts says otherwise); LAN transfer (F12).
+
+Considered in the competitor audit of 2026-12-25 and **not** added (reasons in the audit; reopen only with a concrete
+user need): a general plugin ecosystem (F14 stays gated), JDownloader `.dlc` containers and Click'n'Load (a local
+listener and a decryption service are a security cost), MEGA and ED2K support, S3-compatible bucket downloads until a
+user asks, full website mirroring, a built-in browser or ad blocker, multi-network aggregation of one file (revisit
+after P7 and F8 are measured), an Android client (after F12), opt-in crash upload (needs a server MDU does not run),
+VirusTotal results for releases, Windows ARM64, and very high default connection counts.
+
+## Research notes (decisions pending)
+
+Nothing here is built. Each item adds a library, an outside tool or a stability promise, so it needs the owner's approval.
+
+- **SFTP destination (F15).** Options: the system OpenSSH client (`sftp`/`scp`, no new dependency, key login only
+  because a background process cannot answer a password prompt), `paramiko` (pure Python, LGPL, supports passwords,
+  larger attack surface), `asyncssh` (modern, same trade-offs). Recommendation: system OpenSSH, key login only, a "Test
+  connection" button, host-key checking always on (never `StrictHostKeyChecking=no`). Risk: depends on the user's
+  OpenSSH version.
+- **Cloud destinations (F3, F16).** Done through rclone: the app never sees a cloud password or token. Further
+  destinations wait for a credential and delete-after-upload design.
+- **Translation (U15).** No new library: Qt's translator and `pyside6-lupdate`/`pyside6-lrelease` ship with PySide6, and
+  every visible string already goes through `tr(text, context)`. Missing: a build step that extracts `.ts` files,
+  loading the chosen `.qm` at start, and a language box in Settings. The real cost is translators. Recommendation: build
+  the extraction and selector with English only, then add one language the owner can check, then more. Right-to-left
+  layout is handled by the layout-direction setting (review needs a reader).
+- **Plugins (F14).** A plugin is third-party code with the app's permissions (cookies, history, files), needs a new
+  section in `docs/THREAT_MODEL.md` and is a stability promise. Recommendation: wait. If wanted later: a user-placed
+  folder of Python files, loaded only after an explicit "I trust this folder" switch, three hooks (link found, file
+  finished, download failed), and a version number the app refuses to load on mismatch.
+
+## Working agreement and handoff
+
+- **Source layout:** PySide6 + yt-dlp. `src/core` (net, downloads, processing, system, history, theme) and `src/ui`
+  (window and controllers, dialogs, pages, queue_view, toolkit). mypy covers `src/core`.
+- **Gate:** `python tests/run_suite.py` (one process per test file, `unittest`, strict: a first failure always fails),
+  then `ruff check`, `ruff format --check` and `python -m mypy`. The full gate takes about 9 minutes on 2 CPUs. Windows
+  CI allows at most 6 skips, Linux 0. Details: `docs/DEVELOPMENT.md`, `AGENTS.md`.
+- **Branches:** commit to `unstable` (tests run on every push to it and nowhere else); a pull request from `unstable`
+  to `main` is merged by the owner, who also tags releases. No version bump without a release.
+- **Constraints:** never disable TLS verification; downloaded files and cloned repositories are untrusted data; no
+  secrets in logs, reports or state; no new or replaced library without a research note and approval; do not weaken CI;
+  do not tune libtorrent from the unreproduced "1 to 2 vs 5 MB/s" report.
+- **Evidence rule:** current code beats old reports. Nothing is marked done without a test or a check.
+- **Not verifiable from the agent sandbox:** Windows and macOS runs, the in-app signature prompt, the Windows frozen
+  build, screen readers, real phones, real torrent swarms, hardware encoders, a real `unrar`.
+
+## Last verified, per platform
+
+| Platform | Last verified | What was checked | Not checked |
+|---|---|---|---|
+| Linux (agent sandbox, Python 3.13) | 2026-12-24 | full test gate, mypy on `src/core`, ruff check and format, offscreen UI screenshots | real desktop session, Wayland, packaged build |
+| Linux CI (`unstable` pushes) | see the Actions tab | tests, quality, coverage, security, build | Python 3.12 job history beyond R2 |
+| Windows (owner, manual) | 2026-12-22 | UI screenshots after the rail, toggle and rounded-corner fixes; earlier: colours, halo, menu bar, Show in folder | rclone upload, installer, DPI 125 to 200%, screen readers, Mica and title bar |
+| macOS | never | nothing by hand (CI build only, informational) | everything |

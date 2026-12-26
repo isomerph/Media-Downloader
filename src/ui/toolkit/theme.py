@@ -46,7 +46,7 @@ def _mix(foreground: str, background: str, amount: float) -> str:
     """Blend two #RRGGBB colours; amount is the share of `foreground`."""
     f = [int(foreground[i : i + 2], 16) for i in (1, 3, 5)]
     b = [int(background[i : i + 2], 16) for i in (1, 3, 5)]
-    return "#" + "".join(f"{round(fc * amount + bc * (1 - amount)):02X}" for fc, bc in zip(f, b))
+    return "#" + "".join(f"{round(fc * amount + bc * (1 - amount)):02X}" for fc, bc in zip(f, b, strict=False))
 
 
 def level_colors(theme_name: str) -> dict:
@@ -835,8 +835,10 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         background: transparent;
         border-radius: 18px;
         padding: 0;
-        min-width: 0;
-        min-height: 0;
+        min-width: 36px;
+        max-width: 36px;
+        min-height: 36px;
+        max-height: 36px;
     }}
     QToolButton#navToggle:hover {{
         background: rgba(127, 127, 127, 40);

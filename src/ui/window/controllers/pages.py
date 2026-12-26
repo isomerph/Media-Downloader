@@ -8,7 +8,6 @@ from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QAction,
     QIcon,
-    QTransform,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -36,6 +35,7 @@ from core.base import (
 )
 from core.history.history_entry import HistoryEntry
 from core.processing import media as raw_options
+from core.system import suppressed
 from ui.dialogs.dialogs import (
     show_about_dialog,
 )
@@ -317,12 +317,17 @@ class PagesController:
         self._w.nav_toggle_btn.setObjectName("navToggle")
         self._w.nav_toggle_btn.setAutoRaise(True)
         self._w.nav_toggle_btn.setCursor(Qt.PointingHandCursor)
-        self._w.nav_toggle_btn.setIconSize(QSize(18, 18))
+        self._w.nav_toggle_btn.setIconSize(QSize(20, 20))
         self._w.nav_toggle_btn.setFixedSize(36, 36)
         self._w.nav_toggle_btn.clicked.connect(
             lambda: self._w._set_nav_collapsed(not self._w._nav_collapsed, remember=True)
         )
-        v.addWidget(self._w.nav_toggle_btn, 0, Qt.AlignLeft)
+        # In its own row so it lines up with the icons below it: centred over the rail when collapsed, over the
+        # icon column when the names are shown.
+        self._w._nav_toggle_row = QHBoxLayout()
+        self._w._nav_toggle_row.setContentsMargins(0, 0, 0, 0)
+        self._w._nav_toggle_row.addWidget(self._w.nav_toggle_btn)
+        v.addLayout(self._w._nav_toggle_row)
 
         self._w._nav_brand = QLabel(APP_NAME)
         self._w._nav_brand.setProperty("role", "title")
@@ -370,6 +375,10 @@ class PagesController:
             self._w.settings["nav_collapsed"] = self._w._nav_collapsed
         self._w._sidebar.setFixedWidth(self._w.NAV_NARROW if collapsed else self._w.NAV_WIDE)
         self._w._nav_brand.setVisible(not collapsed)
+        # Collapsed: centred like the rail icons. Expanded: its centre sits over the row icons (2 + 16 + 9 px in).
+        row = self._w._nav_toggle_row
+        row.setAlignment(self._w.nav_toggle_btn, Qt.AlignHCenter if collapsed else Qt.AlignLeft)
+        row.setContentsMargins(0 if collapsed else 9, 0, 0, 0)
         self._w.nav_list.setProperty("collapsed", self._w._nav_collapsed)
         self._w.nav_list.viewport().update()
         tip = (
@@ -382,9 +391,9 @@ class PagesController:
         self._w._refresh_nav_toggle_icon()
 
     def _refresh_nav_toggle_icon(self) -> None:
-        pixmap = icons.pixmap("chevron-right", ui_kit.palette()["muted"], 18, 2)
-        if not self._w._nav_collapsed:
-            pixmap = pixmap.transformed(QTransform().scale(-1, 1))  # points left: collapse
+        """A side-panel icon that shows what the click will do: close the names, or open them."""
+        name = "panel-left-open" if self._w._nav_collapsed else "panel-left-close"
+        pixmap = icons.pixmap(name, ui_kit.palette()["fg"], 20, 2)
         self._w.nav_toggle_btn.setIcon(QIcon(pixmap))
 
     def _auto_collapse_nav(self, width: int) -> None:
@@ -412,7 +421,7 @@ class PagesController:
         try:
             WindowBackend(self._w).add_urls([str(u) for u in urls], folder or None)
         except Exception:  # noqa: BLE001 - a feed must never break the window; the items stay unseen only if added
-            pass
+            suppressed.note()
 
     def _show_torrent_in_history(self, name: str) -> None:
         self._w._show_page("history")

@@ -1,4 +1,4 @@
-# Design system (UI-1)
+# Design system (task U2)
 
 What the interface is built from. Everything here already exists in code; this page names it so new screens use it
 instead of inventing styles. Part of the UI redesign track in [ROADMAP.md](../ROADMAP.md).
@@ -43,7 +43,7 @@ run time) read the palette through `ui_kit.palette()`.
 Six presets: obsidian, graphite, midnight, stone, expressive (the default) and porcelain, each one a single palette (five dark, porcelain
 light) that the app applies on top of the base theme. `tests/test_theme_contrast.py` checks WCAG AA for text, accent and status colours on every surface of every
 preset, and caps the number of hard-coded colours in the interface. The reference for visual review is Material 3 Expressive.
-Owner feedback: the other presets look faded, so surfaces are too grey and accents too pastel; see ROADMAP UI-1.
+Owner feedback: the other presets look faded, so surfaces are too grey and accents too pastel; see ROADMAP task U10.
 
 ## Controls
 

@@ -312,11 +312,11 @@ def open_default_apps() -> bool:
     if not supported():
         return False
     try:
-        os.startfile(default_apps_uri())  # type: ignore[attr-defined]  # noqa: S606
+        os.startfile(default_apps_uri())  # noqa: S606
         return True
     except OSError:
         try:
-            os.startfile("ms-settings:defaultapps")  # type: ignore[attr-defined]  # noqa: S606
+            os.startfile("ms-settings:defaultapps")  # noqa: S606
             return True
         except OSError:
             return False

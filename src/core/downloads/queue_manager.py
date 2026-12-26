@@ -47,6 +47,7 @@ from core.downloads.retry_control import RetryControl
 from core.downloads.schedule_control import _WEEKDAY_NAMES, ScheduleControl
 from core.downloads.services import DIRECT_KIND, DirectWorker, DownloadWorker
 from core.downloads.state_store import StateStore
+from core.system import suppressed
 from core.utils import DIRECT, classify_url, direct_filename, sanitize_filename
 
 # ============================================================================
@@ -274,6 +275,8 @@ class QueueManager:
         # the only sane way to reach settings from QueueManager, which
         # is Qt-only and doesn't own the settings dict.
         self.post_download_command_provider = None
+        self.cloud_upload_provider = None
+        self.cloud_site_folders_provider = None
         self.post_download_rules_provider = None
         # Optional callable returning the user's current speed limit in
         # bytes/s (or None for "unlimited"). Consulted at _start_worker
@@ -283,6 +286,9 @@ class QueueManager:
         # affect an already-running download.
         self.speed_limit_provider = None
         self.proxy_pool = None  # a ProxyPool when the proxy box holds several proxies
+        self.proxy_policy_default = "auto"  # F33: "auto" = a configured proxy is required, none means direct
+        self.proxy_rules: list = []  # F33: per-site rules (core.net.proxy_policy.Rule)
+        self._group_pools: dict[tuple, Any] = {}  # health memory of the proxy groups named in rules
         self._live_limits: dict[str, int | None] = {}
         # Item 8: stalled-download detection.
         # stall_timeout_provider is the preferred way to read the
@@ -418,6 +424,15 @@ class QueueManager:
         non-private download. See utils.run_post_download_command."""
         self.post_download_command_provider = provider
 
+    def set_cloud_site_folders_provider(self, provider) -> None:
+        """Register a zero-argument callable returning the ``site=folder`` text from Settings (see core.system.rclone)."""
+        self.cloud_site_folders_provider = provider
+
+    def set_cloud_upload_provider(self, provider) -> None:
+        """Register a zero-argument callable returning ``(enabled, destination, mode)`` for the optional rclone upload
+        that runs after the post-download command on each finished non-private download. See core.system.rclone."""
+        self.cloud_upload_provider = provider
+
     def set_post_download_rules_provider(self, provider) -> None:
         """Register a zero-argument callable returning the user's list of
         post-download rules (see core.processing.media). They run, in order, on
@@ -440,22 +455,104 @@ class QueueManager:
         having to say so explicitly."""
         self.speed_limit_provider = provider
 
-    def _pick_pool_proxy(self, item: dict) -> None:
-        """With several proxies configured, each download (and each retry) takes the next healthy one. Only items
-        whose proxy is one of the pool's are touched: "retry without proxy" and per-item choices stay as they are."""
-        pool = self.proxy_pool
-        options = item.get("options")
-        if pool is None or not isinstance(options, dict):
-            return
-        if options.get("proxy") not in pool.proxies:
-            return
-        chosen = pool.pick()
-        if chosen:
-            options["proxy"] = chosen
-            item["_pool_proxy"] = chosen
-            from core.net.proxy_pool import mask_proxy
+    def set_proxy_policy(self, default: str, rules_text: str) -> None:
+        """F33: the global proxy policy and the per-site rules (see core.net.proxy_policy)."""
+        from core.net.proxy_policy import normalize_policy, parse_rules
 
-            self.log.emit(f"Proxy for this download: {mask_proxy(chosen)}")
+        self.proxy_policy_default = "auto" if str(default).strip().lower() == "auto" else normalize_policy(default)
+        self.proxy_rules = parse_rules(rules_text)[0]
+
+    def _pool_for(self, candidates: tuple[str, ...]):
+        """The ProxyPool that orders (and remembers the health of) this group of proxies."""
+        from core.net.proxy_pool import ProxyPool
+
+        main = self.proxy_pool
+        if main is not None and tuple(main.proxies) == candidates:
+            return main
+        pool = self._group_pools.get(candidates)
+        if pool is None:
+            if len(self._group_pools) > 50:
+                self._group_pools.clear()
+            pool = self._group_pools[candidates] = ProxyPool(list(candidates))
+        return pool
+
+    def _apply_route(self, item_id: str, item: dict) -> None:
+        """F33: decide direct or proxy for this attempt from the policy, and write it into the options.
+
+        "Proxy required" never ends up direct: not on a dead proxy, not on a retry, not on resume. A route that
+        is kept from the last attempt is dropped when the policy no longer allows it. Raises
+        ProxyRequiredError (the item then fails to start) when a required proxy does not exist."""
+        from core.net.proxy_policy import Route, RouteState, choose, resolve, route_allowed
+        from core.net.proxy_pool import parse_proxy_list
+
+        options = item.get("options")
+        if not isinstance(options, dict):
+            return
+        if "_route_base" not in item:
+            item["_route_base"] = str(options.get("proxy") or "")
+        base = item["_route_base"]
+        policy, group, why = resolve(
+            item.get("url", ""), self.proxy_rules, self.proxy_policy_default, item.get("proxy_policy", "")
+        )
+        if group:
+            candidates = tuple(group)
+        elif self.proxy_pool is not None:
+            candidates = tuple(self.proxy_pool.proxies)
+        else:
+            candidates = tuple(parse_proxy_list(base)[0] or ([base] if base else []))
+        automatic = policy == "auto"
+        if policy == "auto":  # the long-standing behaviour: a configured proxy is a must, none means direct
+            policy = "required" if candidates else "direct"
+            why = "proxy set in Network options" if candidates else "no proxy configured"
+        pool = self._pool_for(candidates) if candidates else None
+        state = RouteState(item.get("_direct_failures", 0), item.get("_proxy_failures", 0))
+        previous = item.get("_route")
+        replan = item.pop("_route_replan", False)
+        if (
+            previous is not None
+            and not replan
+            and route_allowed(policy, previous["proxy"])
+            and (previous["proxy"] is None or previous["proxy"] in candidates)
+        ):
+            route = Route(previous["proxy"], policy, "kept for the resume")
+        else:
+            route = choose(policy, list(candidates), state, (pool.pick if pool else (lambda: None)), why)
+        if previous is not None and previous["proxy"] != route.proxy and (item.get("final_downloaded_bytes") or 0) > 0:
+            # The partial file came over another route. The direct engine checks the server's validators before it
+            # continues; yt-dlp does not, so its partial file is started again rather than mixed.
+            if "direct_sha256" not in options:
+                options["continuedl"] = False
+        if route.proxy is not None:
+            options["proxy"] = route.proxy
+        elif automatic:
+            options.pop("proxy", None)  # nothing was asked for: leave the system's own proxy settings alone
+        else:
+            options["proxy"] = ""  # an explicit "direct": ignore the system proxy too
+        item["_route"] = {"proxy": route.proxy, "policy": policy}
+        item["_pool_proxy"] = route.proxy or ""
+        item["_route_pool"] = tuple(candidates)
+        text = route.describe()
+        self.log.emit(f"{_log_safe(item, item.get('title', item_id))}: {text}")
+        self._note(item_id, "route", text)
+
+    def _route_result(self, item: dict, success: bool, category: str = "") -> None:
+        """F33: teach the policy and the proxy's health what this attempt showed."""
+        route = item.get("_route")
+        if not route:
+            return
+        proxy = route.get("proxy")
+        pool = self._pool_for(tuple(item["_route_pool"])) if item.get("_route_pool") and proxy else None
+        if success:
+            if pool is not None:
+                pool.report_success(proxy)
+            return
+        if proxy is None:
+            item["_direct_failures"] = item.get("_direct_failures", 0) + 1
+        else:
+            item["_proxy_failures"] = item.get("_proxy_failures", 0) + 1
+            if pool is not None and category == "proxy":
+                pool.report_failure(proxy)
+        item["_route_replan"] = True
 
     def _live_speed_limit(self, url: str) -> int | None:
         """Called from a running worker's thread every few seconds. The provider reads widgets, so it runs on the
@@ -494,7 +591,7 @@ class QueueManager:
                 if value and int(value) > 0:
                     return int(value)
             except Exception:  # noqa: BLE001
-                pass
+                suppressed.note()
         return self.stall_timeout_seconds
 
     def set_request_delay_provider(self, provider) -> None:
@@ -514,7 +611,7 @@ class QueueManager:
                 if isinstance(result, tuple) and len(result) == 2:
                     return result
             except Exception:  # noqa: BLE001 - never let a settings read block a download start
-                pass
+                suppressed.note()
         return None, None
 
     def _check_for_stalls(self) -> None:
@@ -566,7 +663,7 @@ class QueueManager:
                 try:
                     event.set()
                 except Exception:  # noqa: BLE001
-                    pass
+                    suppressed.note()
 
     def has_pending_retry(self, item_id: str) -> bool:
         return self._retries.has_pending_retry(item_id)
@@ -701,7 +798,7 @@ class QueueManager:
                 try:
                     event.set()
                 except Exception:  # noqa: BLE001 - never let shutdown fail on a bad event
-                    pass
+                    suppressed.note()
             # Verifying items have no cancel_event (it was popped in
             # _on_finished); they have a verification abort event
             # instead. Set it so the ffmpeg decode terminates before
@@ -711,7 +808,7 @@ class QueueManager:
                 try:
                     abort.set()
                 except Exception:  # noqa: BLE001
-                    pass
+                    suppressed.note()
         # Queued-but-not-yet-started items have never touched the disk.
         # They stay in queue_items (status "Queued") so the state save
         # below records them; clearing pending_ids just stops the
@@ -935,7 +1032,6 @@ class QueueManager:
         priority: str | None = None,
         retry_count: int = 0,
         group_title: str | None = None,
-        group_total_hint: int | None = None,
         private: bool = False,
         queue: str | None = None,
         auto_start: bool = True,
@@ -1352,6 +1448,7 @@ class QueueManager:
         item["_last_fragment_index"] = 0
         item["_last_progress_at"] = time.monotonic()
         item.pop("_stall_kill_pending", None)
+        self._apply_route(item_id, cast("dict[str, Any]", item))
 
         # Refresh the speed limit from the current settings before
         # building the worker. DownloadWorker.__init__ snapshots the
@@ -1379,7 +1476,6 @@ class QueueManager:
                     current_limit = self.speed_limit_provider()
             except Exception:  # noqa: BLE001
                 current_limit = None
-            self._pick_pool_proxy(item)
             self._live_limits[item["url"]] = current_limit or None
             if current_limit:
                 item["options"]["ratelimit"] = current_limit
@@ -1477,6 +1573,11 @@ class QueueManager:
         if item is None:
             return
         item["file_path"] = filename
+        if (item.get("options") or {}).get("skip_download"):
+            # F34: a subtitles-only or thumbnail-only job saves several small files; keep all their names.
+            saved = item.setdefault("saved_files", [])
+            if filename not in saved:
+                saved.append(filename)
         try:
             item["file_size_bytes"] = os.path.getsize(filename)
         except OSError:
@@ -2051,11 +2152,11 @@ class QueueManager:
     def cleanup_partial_files(self, item_id: str) -> None:
         self._partials.cleanup_partial_files(item_id)
 
-    def find_orphaned_partials(self, folder: str, min_age_days: float = 0) -> list:
-        return self._partials.find_orphaned_partials(folder, min_age_days)
+    def find_orphaned_partials(self, folder: str, min_age_days: float = 0, include_sidecars: bool = False) -> list:
+        return self._partials.find_orphaned_partials(folder, min_age_days, include_sidecars)
 
-    def delete_orphaned_partials(self, paths: list, quarantine=None) -> tuple:
-        return self._partials.delete_orphaned_partials(paths, quarantine)
+    def delete_orphaned_partials(self, paths: list, quarantine=None, to_trash: bool = False) -> tuple:
+        return self._partials.delete_orphaned_partials(paths, quarantine, to_trash)
 
     def _clear_partial_download_files(self, item: QueueItem) -> None:
         self._partials._clear_partial_download_files(item)
@@ -2617,6 +2718,11 @@ class QueueManager:
     def restore_state(self, state: dict, on_item_restored=None) -> tuple[int, int]:
         return self._state.restore_state(state, on_item_restored)
 
+    @property
+    def last_restore_report(self):
+        """What the last ``restore_state`` brought back and dropped (a ``RestoreReport``)."""
+        return self._state.last_report
+
 
 # ============================================================================
 # headless - job building and a Qt-free runner (no widgets, no event loop)
@@ -2819,6 +2925,15 @@ class SettingsPanel:
     def current_settings_dict(self) -> dict:
         return dict(self.s)
 
+    def audio_language(self):
+        return self._text("audio_language", "")
+
+    def proxy_policy(self):
+        return self._text("proxy_policy", "auto")
+
+    def proxy_rules(self):
+        return str(self.s.get("proxy_rules", "") or "")
+
     # --- media ---------------------------------------------------------------------------------
     def media_type(self):
         return "audio" if self.s.get("media_type", "video") == "audio" else "video"
@@ -2843,6 +2958,10 @@ class SettingsPanel:
 
     def download_thumb(self):
         return self._flag("download_thumb")
+
+    def download_scope(self):
+        scope = self._text("download_scope", "media")
+        return scope if scope in ("subtitles", "thumbnail") else "media"
 
     def sub_format(self):
         return self._text("sub_format", "SRT")
@@ -3125,6 +3244,7 @@ class HeadlessCore:
         self.manager.load_queue_settings()
         self.panel = SettingsPanel(load_settings() if settings is None else settings)
         self.manager.set_retry_policy(self.panel.retry_policy())
+        self.manager.set_proxy_policy(self.panel.proxy_policy(), self.panel.proxy_rules())
         from core.base import load_history
         from core.downloads import guards
 
@@ -3186,6 +3306,8 @@ class HeadlessCore:
             LOG_ML.warning("The restored queue could not be saved yet; the previous saved queue is kept")
         restored, skipped = result[0] if result else (0, 0)
         LOG_ML.info("Restored %d download(s) from the last run (%d could not be resumed)", restored, skipped)
+        for line in self.manager.last_restore_report.lines():
+            LOG_ML.warning("Queue restore: %s", line)
         return restored
 
     def save_queue(self) -> bool:

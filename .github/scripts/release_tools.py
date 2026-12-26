@@ -1,5 +1,6 @@
 """Helpers for the release workflow (run by .github/workflows/release.yml, tested in tests/test_release_tools.py).
 
+python release_tools.py version                      prints __version__ from src/core/constants.py (used to name the files)
 python release_tools.py check-version v0.2.0        fails unless the tag matches __version__ in src/core/constants.py
 python release_tools.py notes v0.2.0 [OUTPUT.md]    release notes taken from Changelog.md
 python release_tools.py checksums DIR OUTPUT        SHA256SUMS for the files in DIR (zip and tar.gz files)
@@ -79,6 +80,13 @@ def checksums(folder: Path) -> str:
 
 
 def main(argv: list) -> int:
+    if len(argv) == 2 and argv[1] == "version":
+        found = version_of_source(ROOT / "src" / "core" / "constants.py")
+        if not found:
+            print("::error::No __version__ found in src/core/constants.py.", file=sys.stderr)
+            return 1
+        print(found)
+        return 0
     if len(argv) < 3:
         print(__doc__)
         return 2

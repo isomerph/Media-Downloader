@@ -1,4 +1,3 @@
-# ruff: noqa: F401
 """
 Main window: sidebar-navigated app shell (Download / Queue / History /
 Settings pages), wiring the options panel, per-URL tabs with live
@@ -41,6 +40,12 @@ if "--serve" in sys.argv[1:]:
     from core.system.integration import serve_main as _serve_main
 
     sys.exit(_serve_main([a for a in sys.argv[1:] if a != "--serve"]))
+
+if "--ctl" in sys.argv[1:2]:
+    # `main.py --ctl status|list|add|wait ...`: talk to a running app or server over the Local API; JSON on stdout.
+    from core.system.ctl import ctl_main as _ctl_main
+
+    sys.exit(_ctl_main(sys.argv[2:]))
 
 # If any CLI flag is present, force offscreen Qt *before* PySide6 is
 # imported. Do not raise this check into a function: the platform
@@ -108,7 +113,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.base import repair_lazy_imports
-from core.processing import media as raw_options
+from core.system import suppressed
 from ui.pages.panels import SimpleFormatPicker, make_level_switch, run_palette
 from ui.system.tools import AppearanceManager
 
@@ -163,8 +168,6 @@ from ui.dialogs.dialogs import (
 from ui.pages.panels import OptionsPanel, VideoTabWidget
 from ui.queue_view.lists import HistoryWidget, LinkCard, QueueWidget, _confirm_plain, _safe_pct
 from ui.system.tools import run_in_background
-from ui.toolkit import kit as icons
-from ui.toolkit import kit as ui_kit
 from ui.toolkit.kit import (
     FadeStack,
     NavRailDelegate,
@@ -195,6 +198,107 @@ from ui.window.main_win_pages import PagesMixin
 from ui.window.main_win_queue import QueueMixin
 from ui.window.main_win_settings import SettingsMixin
 from ui.window.main_win_shell import ShellMixin
+
+# Re-exports kept for existing callers and for tests that patch these names (see E6 in the roadmap).
+__all__ = [
+    "APP_ICON_PATH",
+    "APP_UPDATE_CHANNELS",
+    "AdvancedOptionsDialog",
+    "AppearanceManager",
+    "DEFAULT_WINDOW_SIZE",
+    "DependencyDialog",
+    "DownloadJob",
+    "FadeStack",
+    "HistoryWidget",
+    "IgnoredLinksDialog",
+    "LOG_PATH",
+    "LinkCard",
+    "MAX_CONCURRENT_DOWNLOADS_CAP",
+    "MIN_CONCURRENT_DOWNLOADS",
+    "MIN_WINDOW_SIZE",
+    "NavRailDelegate",
+    "NavRailList",
+    "Optional",
+    "OptionsPanel",
+    "PLAYLIST_DRY_RUN_THRESHOLD",
+    "QAction",
+    "QByteArray",
+    "QCheckBox",
+    "QColor",
+    "QComboBox",
+    "QDialog",
+    "QFileDialog",
+    "QFont",
+    "QFrame",
+    "QGridLayout",
+    "QGroupBox",
+    "QHBoxLayout",
+    "QKeySequence",
+    "QLabel",
+    "QLineEdit",
+    "QListWidget",
+    "QListWidgetItem",
+    "QMenu",
+    "QPainter",
+    "QPixmap",
+    "QPushButton",
+    "QRect",
+    "QScrollArea",
+    "QShortcut",
+    "QSize",
+    "QSpinBox",
+    "QStyle",
+    "QSystemTrayIcon",
+    "QTabWidget",
+    "QTextEdit",
+    "QToolButton",
+    "QUALITY_PRESETS",
+    "QVBoxLayout",
+    "QWidget",
+    "Qt",
+    "QueueManager",
+    "QueueWidget",
+    "RETRY_POLICY_KEYS",
+    "SPEED_LIMIT_OPTIONS",
+    "SimpleFormatPicker",
+    "TOAST_AVAILABLE",
+    "URLPreviewDialog",
+    "URLRulesDialog",
+    "UrlDropTextEdit",
+    "VideoTabWidget",
+    "_MAX_URL_FILE_BYTES",
+    "_NAV_ITEMS",
+    "_clone_safe_options",
+    "_confirm_plain",
+    "_extract_mdu_scheme_url",
+    "_extract_urls_from_mime",
+    "_muted",
+    "_safe_pct",
+    "backup_config",
+    "check_subscription",
+    "datetime",
+    "format_size",
+    "free_disk_bytes",
+    "is_due",
+    "load_ignored_urls",
+    "load_subscriptions",
+    "load_url_rules",
+    "make_level_switch",
+    "merge_user_edits",
+    "normalize_url",
+    "parse_custom_headers",
+    "run_dependency_checks",
+    "run_in_background",
+    "run_palette",
+    "save_ignored_urls",
+    "save_subscriptions",
+    "settings_diff",
+    "show_about_dialog",
+    "show_shortcuts_dialog",
+    "space_shortfall",
+    "summarize_dependency_results",
+    "time",
+]
 
 
 class DownloaderWindow(
@@ -233,7 +337,7 @@ def _unregister_defaults() -> int:
         try:
             step()
         except Exception:  # noqa: BLE001 - one failing step must not stop the others
-            pass
+            suppressed.note()
     return 0
 
 
@@ -346,7 +450,7 @@ def main() -> None:
         try:
             print(f"Portable mode: app data stored at {APP_DATA_DIR}")
         except Exception:  # noqa: BLE001
-            pass
+            suppressed.note()
     lock_path = CONFIG_PATH.with_suffix(".lock")
     instance_lock = QLockFile(str(lock_path))
     # Bump the timeout from 100ms to 1000ms: QLockFile's stale-lock

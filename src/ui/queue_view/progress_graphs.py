@@ -106,15 +106,21 @@ class SegmentMap(QWidget):
         empty = QColor(text.red(), text.green(), text.blue(), 35)
         width = self.width() - 4
         cell_width = width / len(self._cells)
+        painter.setRenderHint(QPainter.Antialiasing, True)
         top = QRectF(2, 1, width, 12)
-        painter.fillRect(top, empty)
+        outline = QPainterPath()
+        outline.addRoundedRect(top, 6, 6)
+        painter.fillPath(outline, empty)
+        painter.save()
+        painter.setClipPath(outline)
         for i, fraction in enumerate(self._cells):
             if fraction > 0:
                 shade = QColor(accent)
                 shade.setAlphaF(0.35 + 0.65 * fraction)
                 painter.fillRect(QRectF(2 + i * cell_width, 1, max(1.0, cell_width), 12), shade)
+        painter.restore()
         painter.setPen(QPen(QColor(text.red(), text.green(), text.blue(), 90), 1))
-        painter.drawRect(top)
+        painter.drawPath(outline)
         total = self._rows[-1]["end"] if self._rows else 0
         for n, row in enumerate(self._rows):
             y = 17 + n * 10
@@ -122,6 +128,11 @@ class SegmentMap(QWidget):
                 break
             left = 2 + width * row["start"] / total
             span = max(1.0, width * (row["end"] - row["start"]) / total)
-            painter.fillRect(QRectF(left, y, span, 6), empty)
+            track = QPainterPath()
+            track.addRoundedRect(QRectF(left, y, span, 6), 3, 3)
+            painter.fillPath(track, empty)
             color = QColor(accent) if row["state"] == "active" else QColor(text.red(), text.green(), text.blue(), 120)
+            painter.save()
+            painter.setClipPath(track)
             painter.fillRect(QRectF(left, y, span * row["done"], 6), color)
+            painter.restore()

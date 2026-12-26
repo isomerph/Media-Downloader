@@ -470,8 +470,6 @@ class ExpressiveDialogTests(unittest.TestCase):
         def press(role_text):
             for widget in app.topLevelWidgets():
                 if isinstance(widget, surfaces.ExpressiveDialog) and widget.isVisible():
-                    for button in widget.footer.findChildren(type(widget.close_button).__mro__[1]):
-                        pass
                     from PySide6.QtWidgets import QPushButton
 
                     for button in widget.footer.findChildren(QPushButton):

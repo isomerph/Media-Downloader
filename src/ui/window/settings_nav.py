@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QHBoxLayout,
+    QBoxLayout,
+    QListView,
     QListWidget,
     QListWidgetItem,
     QStackedWidget,
@@ -32,6 +33,8 @@ CATEGORY_KEYS: dict[str, tuple[str, ...]] = {
         "download_subs",
         "include_auto_captions",
         "download_thumb",
+        "download_scope",
+        "audio_language",
         "embed_subs",
         "embed_thumb_in_file",
         "embed_metadata",
@@ -70,6 +73,8 @@ CATEGORY_KEYS: dict[str, tuple[str, ...]] = {
     ),
     "Network": (
         "proxy",
+        "proxy_policy",
+        "proxy_rules",
         "source_address",
         "force_ip_mode",
         "user_agent",
@@ -120,6 +125,9 @@ CATEGORY_KEYS: dict[str, tuple[str, ...]] = {
         "completion_action_delay_seconds",
         "post_download_command",
         "post_download_rules",
+        "cloud_upload_enabled",
+        "cloud_remote",
+        "cloud_upload_mode",
         "watch_folder_enabled",
         "watch_folder_path",
         "clipboard_monitor",
@@ -184,6 +192,8 @@ _KEPT_ON_RESET = {
     "completion_action",
     "post_download_command",
     "post_download_rules",
+    "cloud_remote",
+    "cloud_upload_mode",
     "watch_folder_path",
     "scheduled_start_at",
     "webhook_url",
@@ -213,7 +223,9 @@ class SettingsCategories(QWidget):
         self._ids: list[str] = []
         self._labels: list[str] = []
         self._changed: set[str] = set()
-        row = QHBoxLayout(self)
+        row = QBoxLayout(QBoxLayout.LeftToRight, self)
+        self._row = row
+        self._narrow = False
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(12)
 
@@ -230,6 +242,27 @@ class SettingsCategories(QWidget):
         self.stack = QStackedWidget()
         row.addWidget(self.stack, 1)
         self.list.currentRowChanged.connect(self._row_changed)
+
+    NARROW_BELOW = 760  # px: under this the categories sit in rows above the page instead of beside it
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        super().resizeEvent(event)
+        narrow = self.width() < self.NARROW_BELOW
+        if narrow != self._narrow:
+            self._narrow = narrow
+            self._row.setDirection(QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight)
+            if narrow:
+                self.list.setMinimumWidth(0)
+                self.list.setMaximumWidth(16777215)
+                self.list.setFlow(QListView.LeftToRight)
+                self.list.setWrapping(True)
+                self.list.setFixedHeight(84)
+            else:
+                self.list.setFlow(QListView.TopToBottom)
+                self.list.setWrapping(False)
+                self.list.setMinimumHeight(0)
+                self.list.setMaximumHeight(16777215)
+                self.list.setFixedWidth(190)
 
     # -- the QTabWidget subset the window uses ---------------------------------
     def addTab(self, page: QWidget, label: str, stable_id: str | None = None) -> int:

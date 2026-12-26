@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass, field
+from pathlib import Path
 
 from core.base import (
     clear_queue_state,
@@ -10,12 +12,44 @@ from core.base import (
     save_queue_state,
 )
 
+DROP_REASONS = {
+    "private": "private download (private items are never saved to disk)",
+    "no_url": "no link was saved for it",
+    "malformed": "the saved entry was damaged",
+    "error": "the saved entry could not be read",
+    "status": "it had already finished or failed",
+}
+
+
+@dataclass
+class RestoreReport:
+    """What the last restore did: what came back, what was dropped and why, and warnings about restored items."""
+
+    restored: list[str] = field(default_factory=list)
+    dropped: list[tuple[str, str]] = field(default_factory=list)  # (title or link, reason code)
+    warnings: list[str] = field(default_factory=list)
+    private_dropped_earlier: int = 0  # dropped when the file was written, so only a count is known
+
+    def __bool__(self) -> bool:
+        return bool(self.restored or self.dropped or self.warnings or self.private_dropped_earlier)
+
+    def lines(self) -> list[str]:
+        """Plain-text summary for a dialog or a log; empty when there is nothing to say."""
+        out: list[str] = []
+        for title, reason in self.dropped:
+            out.append(f"Not restored: {title or 'an item'} - {DROP_REASONS.get(reason, reason)}")
+        if self.private_dropped_earlier:
+            out.append(f"Not restored: {self.private_dropped_earlier} private download(s) - {DROP_REASONS['private']}")
+        out.extend(self.warnings)
+        return out
+
 
 class StateStore:
     """Saving and restoring the queue between runs, plus the history snapshot used for duplicate checks (split out of QueueManager)."""
 
     def __init__(self, manager):
         self._m = manager
+        self.last_report = RestoreReport()
 
     def _history_snapshot(self) -> list:
         """History for the duplicate check, reloaded at most every ``history_cache_seconds``:
@@ -105,6 +139,8 @@ class StateStore:
         skipped = raw_skipped if isinstance(raw_skipped, int) and raw_skipped >= 0 else 0
 
         restored = 0
+        report = RestoreReport(private_dropped_earlier=skipped)
+        self.last_report = report
         for item_id in ordered_ids:
             saved = items[item_id]
             # R7: this check runs *before* the try/except below because
@@ -113,9 +149,16 @@ class StateStore:
             # counted, not enqueued.
             if not isinstance(saved, dict):
                 skipped += 1
+                report.dropped.append(("", "malformed"))
                 continue
             if saved.get("private") or not saved.get("url"):
                 skipped += 1
+                report.dropped.append(
+                    (
+                        "" if saved.get("private") else str(saved.get("title") or ""),
+                        "private" if saved.get("private") else "no_url",
+                    )
+                )
                 continue
             try:
                 if saved["status"] in ("Queued", "Paused", "Downloading", "Verifying"):
@@ -207,7 +250,16 @@ class StateStore:
                             item.pop("_status_text_override", None)
                             self._m.item_changed.emit(new_id)
                     restored += 1
+                    report.restored.append(str(saved.get("title") or saved["url"]))
+                    folder = saved.get("folder")
+                    if folder and not Path(str(folder)).exists() and not Path(str(folder)).parent.exists():
+                        report.warnings.append(
+                            f"Restored, but its folder is missing: {saved.get('title') or saved['url']} -> {folder}"
+                        )
+                else:
+                    report.dropped.append((str(saved.get("title") or saved["url"]), "status"))
             except (KeyError, TypeError) as e:
+                report.dropped.append((str(saved.get("title") or saved.get("url") or ""), "error"))
                 # persistence.load_queue_state() already normalizes every
                 # entry before this runs, so this should be unreachable in
                 # practice - but restore_state can also be called directly
