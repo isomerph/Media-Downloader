@@ -904,6 +904,9 @@ SUBTITLE_DELIVERY_MODES = ["sidecar", "embed", "burn_in"]
 # file next to where the media would have gone (yt-dlp `skip_download`), with no media file at all.
 DOWNLOAD_SCOPES = ["media", "subtitles", "thumbnail"]
 
+# F33: the proxy policy choices ("auto" = a configured proxy is required, none means direct).
+PROXY_POLICIES = ["auto", "direct", "required", "prefer_direct", "prefer_proxy"]
+
 
 # SponsorBlock category presets -> yt-dlp sponsorblock_remove values.
 SPONSORBLOCK_PRESETS = [

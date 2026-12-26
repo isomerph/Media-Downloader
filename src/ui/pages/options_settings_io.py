@@ -91,6 +91,8 @@ class OptionsSettingsIO:
         self.sponsorblock_check.setChecked(s.get("sponsorblock", False))
         self.sponsorblock_combo.setCurrentText(s.get("sponsorblock_cats", SPONSORBLOCK_PRESETS[0]))
         self.proxy_edit.setText(s.get("proxy", ""))
+        self._select_data(self.proxy_policy_combo, s.get("proxy_policy", "auto"))
+        self.proxy_rules_edit.setPlainText(s.get("proxy_rules", ""))
         self.user_agent_edit.setText(s.get("user_agent", ""))
         # Item 9: advanced network controls.
         self.referer_edit.setText(s.get("referer", ""))
@@ -202,6 +204,8 @@ class OptionsSettingsIO:
             "sponsorblock": self.sponsorblock_enabled(),
             "sponsorblock_cats": self.sponsorblock_combo.currentText(),
             "proxy": self.proxy(),
+            "proxy_policy": self.proxy_policy(),
+            "proxy_rules": self.proxy_rules(),
             "user_agent": self.user_agent(),
             "referer": self.referer(),
             "custom_headers": self.custom_headers(),

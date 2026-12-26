@@ -69,6 +69,13 @@ class QueueItem(TypedDict, total=False):
     _last_progress_at: float | None
     _pending_removal: bool
     _pool_proxy: str
+    _route: dict[str, Any]
+    _route_base: str
+    _route_pool: tuple[str, ...]
+    _route_replan: bool
+    _direct_failures: int
+    _proxy_failures: int
+    proxy_policy: str  # F33: per-download override of the proxy policy ('' = use the rules and the default)
     _restart_requested: bool
     _scan_done: bool
     _speed_last: float

@@ -811,6 +811,36 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         grid.addWidget(_muted(tr("http://host:port or socks5://host:port", "OptionsPanel")), row, 3)
         row += 1
 
+        # F33: what a download does with the proxy, and per-site rules.
+        grid.addWidget(QLabel(tr("Proxy policy:", "OptionsPanel")), row, 0)
+        self.proxy_policy_combo = QComboBox()
+        self.proxy_policy_combo.addItem(tr("Automatic (a set proxy is required)", "OptionsPanel"), "auto")
+        self.proxy_policy_combo.addItem(tr("Direct only", "OptionsPanel"), "direct")
+        self.proxy_policy_combo.addItem(tr("Proxy required (never direct)", "OptionsPanel"), "required")
+        self.proxy_policy_combo.addItem(tr("Direct first, then proxy", "OptionsPanel"), "prefer_direct")
+        self.proxy_policy_combo.addItem(tr("Proxy first, then direct", "OptionsPanel"), "prefer_proxy")
+        self.proxy_policy_combo.setToolTip(
+            tr(
+                "Proxy required never connects directly, not even when the proxy is down or a download is retried "
+                "or resumed, so your real address is not revealed by accident.",
+                "OptionsPanel",
+            )
+        )
+        grid.addWidget(self.proxy_policy_combo, row, 1, 1, 3)
+        row += 1
+        grid.addWidget(QLabel(tr("Proxy rules per site:", "OptionsPanel")), row, 0)
+        self.proxy_rules_edit = QPlainTextEdit()
+        self.proxy_rules_edit.setPlaceholderText(
+            tr(
+                "one per line, e.g.\nexample.com = required\nvideo.example.org = prefer_proxy via http://p1:8080, socks5://p2:1080\nintranet.local = direct",
+                "OptionsPanel",
+            )
+        )
+        self.proxy_rules_edit.setFixedHeight(64)
+        self.proxy_rules_edit.setAccessibleName(tr("Proxy rules per site", "OptionsPanel"))
+        grid.addWidget(self.proxy_rules_edit, row, 1, 1, 3)
+        row += 1
+
         grid.addWidget(QLabel(tr("User-Agent (optional):", "OptionsPanel")), row, 0)
         self.user_agent_edit = QLineEdit()
         grid.addWidget(_with_help(self.user_agent_edit, "user_agent"), row, 1, 1, 3)

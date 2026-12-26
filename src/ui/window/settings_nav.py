@@ -72,6 +72,8 @@ CATEGORY_KEYS: dict[str, tuple[str, ...]] = {
     ),
     "Network": (
         "proxy",
+        "proxy_policy",
+        "proxy_rules",
         "source_address",
         "force_ip_mode",
         "user_agent",

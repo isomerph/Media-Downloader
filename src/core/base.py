@@ -442,6 +442,7 @@ _DOWNLOAD_SETTINGS_SECRET_KEYS = _QUEUE_SECRET_OPTION_KEYS | frozenset(
         "cloud_remote",
         "cloud_upload_mode",
         "cloud_site_folders",
+        "proxy_rules",  # may hold proxy addresses with passwords
         # Phase 7 item 13: post_download_command is a shell command the
         # user configured. Exporting it would hand command execution to
         # whoever receives the file; strip and re-confirm on import.
@@ -2240,6 +2241,8 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
         allow_empty=True,
     )
     validated["proxy"] = _str_field(raw, base, "proxy", "", allow_empty=True)
+    validated["proxy_policy"] = _enum_field(raw, base, "proxy_policy", PROXY_POLICIES, "auto")
+    validated["proxy_rules"] = _str_field(raw, base, "proxy_rules", "", allow_empty=True)[:4000]
     validated["user_agent"] = _str_field(raw, base, "user_agent", "", allow_empty=True)
     validated["max_retries"] = _int_field(raw, base, "max_retries", 3, min_val=0, max_val=10)
     for setting, default in (
@@ -2666,6 +2669,7 @@ from core.constants import (  # noqa: E402,F401 (moved out of this file; still i
     PRIORITY_LEVELS,
     PRIORITY_RANK,
     PRIVATE_DOWNLOAD_DIR_NAME,
+    PROXY_POLICIES,
     QUALITY_PRESET_MAP,
     QUALITY_PRESETS,
     QUEUE_FILTER_DEBOUNCE_MS,

@@ -248,6 +248,8 @@ class ShellMixin:
         # Several proxies in the proxy box are used in turn (core.net.proxy_pool); keep the queue's pool in step with it.
         self.options_panel.proxy_edit.textChanged.connect(self._sync_proxy_pool)
         self.options_panel.proxy_edit.textChanged.connect(self._publish_default_proxy)
+        self.options_panel.proxy_policy_combo.currentIndexChanged.connect(self._sync_proxy_pool)
+        self.options_panel.proxy_rules_edit.textChanged.connect(self._sync_proxy_pool)
         self._publish_default_proxy()
         self._sync_proxy_pool()
         # Phase 5 item 8: separate handler for queue-complete so it can

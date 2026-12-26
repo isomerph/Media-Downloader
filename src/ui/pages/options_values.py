@@ -166,6 +166,13 @@ class OptionsValues:
             return good[0] if good else tokens[0]
         return text
 
+    def proxy_policy(self) -> str:
+        """F33: "auto" | "direct" | "required" | "prefer_direct" | "prefer_proxy"."""
+        return self.proxy_policy_combo.currentData() or "auto"
+
+    def proxy_rules(self) -> str:
+        return self.proxy_rules_edit.toPlainText()
+
     def proxy_list(self) -> list:
         """Every usable proxy in the box (see core.net.proxy_pool.parse_proxy_list)."""
         from core.net.proxy_pool import parse_proxy_list

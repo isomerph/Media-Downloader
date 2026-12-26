@@ -45,7 +45,7 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 ## Do next (in this order)
 
 1. **F3** the rest of the cloud upload follow-ups (folder picker, byte progress; a real Windows test is the owner's).
-2. **F33, F35** per-domain proxy policy, audio language and tracks
+2. **F35** audio language and tracks, then the rest of F33
    (small, high-value gaps found by the competitor audit of 2026-12-25).
 3. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
 4. **F36, F37** the `.torrent` watch folder and editable category rules, then **F4** once the owner has store accounts.
@@ -357,18 +357,13 @@ no setting that is ambiguous between global default and one download, no removed
 - **Goal:** see the research note "SFTP destination".
 - **Was:** research note.
 
-### F33. Per-domain proxy policy and safe failover
-- **Status:** planned · **Priority:** soon
-- **Goal:** rules such as `site -> proxy`, `site -> direct` and `site -> proxy group` (built on the existing proxy pool),
-  with a per-download override and a global default, and four plain policies: direct only, proxy required, prefer direct
-  then proxy, prefer proxy then direct. The route chosen and the reason are shown in the item's timeline.
-- **Rules:** a download whose policy says "proxy required" never falls back to a direct connection, not on a dead proxy,
-  not on a retry, not on resume (the real address must not leak by accident); a route change on resume is allowed only
-  after the server validators and the partial data still match; health scoring (success, latency, throughput) only
-  orders the proxies inside a group.
-- **Evidence needed:** tests with a fake proxy that fails, for each policy; a test that "required" never opens a direct
-  socket; a log and timeline check that no proxy password appears.
-- **Was:** competitor audit 2026-12-25 (P0.3).
+### F33. Per-domain proxy policy: what is left
+- **Status:** planned · **Priority:** later
+- **Goal:** the policies, per-site rules, global default and safe failover are done (see Changelog). Left: a per-download
+  override in the queue item's menu (the queue item already honours a `proxy_policy` field, nothing in the window sets
+  it yet) and proxy health scored by latency and throughput as well as success (it only counts failures now).
+- **Evidence needed:** a UI test that the override reaches the item and its timeline; a test that a slower proxy is
+  ordered after a faster one in a group.
 
 ### F35. Audio language and multiple audio tracks
 - **Status:** planned · **Priority:** soon

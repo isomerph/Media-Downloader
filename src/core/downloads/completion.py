@@ -543,8 +543,7 @@ class CompletionPipeline:
 
         try:
             if success:
-                if self._m.proxy_pool is not None:
-                    self._m.proxy_pool.report_success(item.get("_pool_proxy"))
+                self._m._route_result(item, True)
                 item["status"] = "Done"
                 item["percentage"] = 100
                 item["speed"] = None
@@ -745,9 +744,8 @@ class CompletionPipeline:
                     f"{error_info['icon']} {error_info['title']}: {error_message}"
                 )
 
-                if error_info["category"] == "proxy" and self._m.proxy_pool is not None:
-                    # Set this proxy aside for a while; the retry (or the next download) uses another one.
-                    self._m.proxy_pool.report_failure(item.get("_pool_proxy"))
+                # Set a failed proxy aside for a while and let the policy plan the next attempt (F33).
+                self._m._route_result(item, False, error_info["category"])
 
                 attempt = item.get("retry_count", 0) + 1
                 item["retry_count"] = attempt

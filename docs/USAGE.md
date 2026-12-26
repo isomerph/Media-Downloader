@@ -86,6 +86,20 @@ random variation). Use it when a site says you are making too many requests.
 Put several proxies in the proxy box, one per line. Each download uses the next one in turn, and a proxy that keeps
 failing is skipped for a while.
 
+### Proxy policy and per-site rules
+Advanced options > Network > **Proxy policy** says what a download does with the proxy: *Automatic* (a proxy you set is
+required; none means direct, as before), *Direct only*, *Proxy required*, *Direct first, then proxy* or *Proxy first,
+then direct*. **Proxy rules per site** override it for chosen sites, one per line:
+
+    example.com = required
+    video.example.org = prefer_proxy via http://p1:8080, socks5://p2:1080
+    lan.local = direct
+
+The most specific site wins and a rule covers subdomains. *Proxy required* never connects directly: not when the proxy
+is down, not on a retry, not on resume; with no proxy to use the download refuses to start. The route chosen and why
+appear in the item's timeline. Rules are not exported with settings because they can hold proxy passwords. Torrents
+use their own proxy setting.
+
 ### Connections per file
 Settings > Downloads > Advanced. With aria2c turned on, a file is fetched in pieces over several connections. More can
 be faster, but many servers limit connections per person, and too many gets you slowed down or blocked. Start with
