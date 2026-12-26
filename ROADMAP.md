@@ -45,7 +45,7 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 ## Do next (in this order)
 
 1. **F3** the rest of the cloud upload follow-ups (folder picker, byte progress; a real Windows test is the owner's).
-2. **F35** audio language and tracks, then the rest of F33
+2. the rest of F33 and F35 (per-download proxy override, language for presets)
    (small, high-value gaps found by the competitor audit of 2026-12-25).
 3. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
 4. **F36, F37** the `.torrent` watch folder and editable category rules, then **F4** once the owner has store accounts.
@@ -365,14 +365,15 @@ no setting that is ambiguous between global default and one download, no removed
 - **Evidence needed:** a UI test that the override reaches the item and its timeline; a test that a slower proxy is
   ordered after a faster one in a group.
 
-### F35. Audio language and multiple audio tracks
-- **Status:** planned · **Priority:** soon
-- **Goal:** choose the audio language when a video offers several, and optionally keep more than one audio track in one
-  MKV or MP4; allow 4320p (8K) in the quality list where the source offers it and show HDR metadata, without promising
-  HDR10+ is preserved unless the output was checked (ffprobe).
-- **Evidence needed:** format-selector tests with fixture format lists (several languages, HDR and SDR variants), a
-  remux test that keeps the tracks and their language tags.
-- **Was:** competitor audit 2026-12-25 (P1.1 items 2 and 4).
+### F35. Audio language: what is left
+- **Status:** planned · **Priority:** later
+- **Goal:** the audio language box, several tracks in one file, 8K and HDR names are done (see Changelog). Left: the
+  language choice does not apply to the quality presets ("Best compatibility", "4K" and so on) or to a custom format
+  selector, and there is no way to say "keep every language the video offers" (yt-dlp has no per-language "best"
+  selector, so it needs the format list at queue time); HDR10+ is only named when the site says so, and the saved file is
+  not checked with ffprobe.
+- **Evidence needed:** tests with fixture format lists for presets and "all languages"; an ffprobe check of the saved
+  file's colour transfer in the finished-item details.
 
 ### F36. Torrent watch folder and "stop when enough seeders"
 - **Status:** planned · **Priority:** later

@@ -29,6 +29,10 @@ class OptionsValues:
     def audio_format(self) -> str:
         return self.audio_format_combo.currentData() or "MP3"
 
+    def audio_language(self) -> str:
+        """F35: "" (the site's default) or language codes such as "en" or "en, de"."""
+        return self.audio_language_edit.text().strip()
+
     def mp3_quality(self) -> str:
         """Audio bitrate label (e.g. "192 kbps") or "Auto"."""
         return self.mp3_quality_combo.currentData() or "Auto"

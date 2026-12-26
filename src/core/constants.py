@@ -417,7 +417,7 @@ APP_UPDATE_CHANNELS = ["Stable", "Beta"]
 APP_UPDATE_CHECK_INTERVAL_SECONDS = 86400
 
 
-VIDEO_QUALITY_PRESETS = ["Best", "2160p", "1440p", "1080p", "720p", "480p", "360p"]
+VIDEO_QUALITY_PRESETS = ["Best", "4320p", "2160p", "1440p", "1080p", "720p", "480p", "360p"]
 
 
 # Audio output formats. The value is what's stored in settings ("audio_format")

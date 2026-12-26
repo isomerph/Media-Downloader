@@ -86,6 +86,14 @@ random variation). Use it when a site says you are making too many requests.
 Put several proxies in the proxy box, one per line. Each download uses the next one in turn, and a proxy that keeps
 failing is skipped for a while.
 
+### Audio language and several audio tracks
+Advanced options > Audio > **Audio language**: type a language code such as `en` to pick that audio when a video offers
+several. Type several (`en, de`) to keep one track per language in the same file; each track is tagged with its language
+so a player can list them. If the video does not list the language, it downloads with its normal audio. This applies to
+the quality list and Audio only downloads, not to the quality presets or a custom format selector. Quality goes up to
+8K (4320p) where the site offers it. HDR names (HDR10, HDR10+, HLG, Dolby Vision) are what the site reports about a
+stream, not a check of the saved file.
+
 ### Proxy policy and per-site rules
 Advanced options > Network > **Proxy policy** says what a download does with the proxy: *Automatic* (a proxy you set is
 required; none means direct, as before), *Direct only*, *Proxy required*, *Direct first, then proxy* or *Proxy first,

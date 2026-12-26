@@ -351,6 +351,18 @@ def is_hdr_format(fmt: dict) -> bool:
     return "HDR" in (fmt.get("format_note") or "").upper()
 
 
+_HDR_NAMES = {"HDR10": "HDR10", "HDR10+": "HDR10+", "HLG": "HLG", "DV": "Dolby Vision"}
+
+
+def hdr_label(fmt: dict) -> str:
+    """ "HDR10", "HDR10+", "HLG", "Dolby Vision", plain "HDR" when the site only says HDR, or "" for SDR.
+    This is what the site reports about the stream; it is not a promise about the saved file."""
+    if not is_hdr_format(fmt):
+        return ""
+    reported = (fmt.get("dynamic_range") or "").upper()
+    return _HDR_NAMES.get(reported, "HDR")
+
+
 def build_video_format_label(fmt: dict) -> str:
     parts = []
     height = fmt.get("height")
@@ -362,7 +374,7 @@ def build_video_format_label(fmt: dict) -> str:
 
     codec = simplify_vcodec(fmt.get("vcodec") or "")
     if codec:
-        parts.append(f"{codec} HDR" if is_hdr_format(fmt) else codec)
+        parts.append(f"{codec} {hdr_label(fmt)}" if is_hdr_format(fmt) else codec)
 
     bitrate = format_bitrate(fmt.get("tbr") or fmt.get("vbr"))
     if bitrate:
@@ -441,6 +453,21 @@ def dedupe_audio_formats(audio_formats: list) -> list:
     return deduped
 
 
+_LANGUAGE_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$")
+
+
+def clean_audio_languages(value) -> list[str]:
+    """ "en, de" (or a list) -> ['en', 'de']: language codes only, no repeats, at most 8. Anything that is not
+    a plain code is dropped, so a typed value can never add a clause to the selector."""
+    items = value.replace(";", ",").split(",") if isinstance(value, str) else list(value or ())
+    seen: list[str] = []
+    for raw in items:
+        code = str(raw).strip()
+        if _LANGUAGE_RE.match(code) and code.lower() not in (s.lower() for s in seen):
+            seen.append(code)
+    return seen[:8]
+
+
 def video_format_selector(
     quality_value: str,
     fps: int | None = None,
@@ -448,6 +475,7 @@ def video_format_selector(
     acodec_label: str | None = None,
     max_vbr: int | None = None,
     max_size_bytes: int | None = None,
+    audio_languages: list[str] | None = None,
 ) -> str:
     """Builds a yt-dlp format-selector string for Simple-mode video
     downloads. fps/vcodec_label/acodec_label are the friendly filter
@@ -524,6 +552,15 @@ def video_format_selector(
     video_part = "bestvideo" + ("[" + "][".join(video_clauses) + "]" if video_clauses else "")
     audio_part = "bestaudio" + (f"[acodec^={acodec_prefix}]" if acodec_prefix else "")
     fallback_part = "best" + ("[" + "][".join(audio_clauses) + "]" if audio_clauses else "")
+    languages = clean_audio_languages(audio_languages)
+    if languages:
+        # F35: the wanted language(s) first; a video that does not list them (or does not tag its audio at all)
+        # falls through to the plain choice below, so the download never fails for a missing language.
+        wanted = "+".join(
+            "bestaudio" + (f"[acodec^={acodec_prefix}]" if acodec_prefix else "") + f"[language^={lang}]"
+            for lang in languages
+        )
+        return f"{video_part}+{wanted}/{video_part}+{audio_part}/{fallback_part}"
     return f"{video_part}+{audio_part}/{fallback_part}"
 
 
@@ -729,6 +766,7 @@ def build_technical_format_rows(formats: list) -> list:
                 "filesize": filesize or 0,
                 "container": (f.get("ext") or "").upper() or "—",
                 "hdr": is_hdr_format(f) if has_video else False,
+                "hdr_label": hdr_label(f) if has_video else "",
                 "dynamic_range": (f.get("dynamic_range") or "").upper() or "",
             }
         )
@@ -786,6 +824,7 @@ def build_format_explorer_rows(formats: list) -> list:
                 "size": format_size(filesize),
                 "size_bytes": int(filesize) if filesize else 0,
                 "hdr": is_hdr_format(f) if has_video else False,
+                "hdr_label": hdr_label(f) if has_video else "",
                 "container": (f.get("ext") or "").upper() or "—",
                 "needs_audio": has_video and not has_audio,
                 # Item 7: audio details previously only visible in

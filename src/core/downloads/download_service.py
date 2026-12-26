@@ -386,6 +386,14 @@ def apply_download_scope(options: dict, panel, scope: str) -> dict:
     return out
 
 
+def _with_audio_language(selector: str, fmt_id: str, languages: list[str]) -> str:
+    """F35: a chosen video stream plus the wanted audio language(s), falling back to the plain best audio."""
+    if not languages:
+        return selector
+    wanted = "+".join(f"bestaudio[language^={lang}]" for lang in languages)
+    return f"{fmt_id}+{wanted}/{selector}"
+
+
 def build_media_options(
     panel,
     quality_value: str,
@@ -403,16 +411,21 @@ def build_media_options(
 
     `panel` is anything exposing the option accessors (the widget OptionsPanel, or
     application.download_options.PanelOptions). Moved verbatim from OptionsPanel."""
+    from core.downloads.format_selection import clean_audio_languages
     from core.processing import media as raw_options
     from core.utils import build_audio_postprocessor, video_format_selector
 
     options: dict = {}
+    audio_languages = clean_audio_languages(getattr(panel, "audio_language", lambda: "")())
     if panel.media_type() == "video":
         if format_selector_override:
             options["format"] = format_selector_override
         elif video_format_info:
             fmt_id = video_format_info["format_id"]
-            options["format"] = f"{fmt_id}+bestaudio/best" if video_format_info["needs_audio"] else fmt_id
+            if video_format_info["needs_audio"]:
+                options["format"] = _with_audio_language(f"{fmt_id}+bestaudio/best", fmt_id, audio_languages)
+            else:
+                options["format"] = fmt_id
         else:
             # fps/vcodec/acodec are the friendly Simple-mode filter
             # dropdowns (video_tab.py) - "Any" unless the person
@@ -427,7 +440,10 @@ def build_media_options(
                 acodec_label=acodec,
                 max_vbr=max_vbr,
                 max_size_bytes=panel.max_size_bytes(),
+                audio_languages=audio_languages,
             )
+        if len(audio_languages) > 1:
+            options["allow_multiple_audio_streams"] = True  # F35: keep one track per wanted language
         container = panel.container()
         if container != "Auto":
             ext = container.lower()
@@ -445,6 +461,8 @@ def build_media_options(
                 next((f for f in audio_formats if f.get("format_id") == audio_format_id), None) or audio_formats[0]
             )
         options["format"] = chosen_fmt["format_id"] if chosen_fmt else "bestaudio/best"
+        if not chosen_fmt and audio_languages:
+            options["format"] = f"bestaudio[language^={audio_languages[0]}]/bestaudio/best"  # F35
 
         # None for "Auto" (keep the source audio untouched); otherwise
         # the FFmpegExtractAudio step, with a bitrate only when it makes
@@ -528,7 +546,10 @@ def build_media_options(
                 }
             )
 
-    if panel.embed_metadata() or panel.embed_chapters():
+    # F35: yt-dlp writes each audio track's language tag only through the metadata step, so a file that keeps
+    # several tracks needs it even when "Embed metadata" is off (the tags are how a player lists the tracks).
+    keeps_tracks = panel.media_type() == "video" and len(audio_languages) > 1
+    if panel.embed_metadata() or panel.embed_chapters() or keeps_tracks:
         # FFmpegMetadata is the *one* postprocessor that both
         # --add-metadata and --embed-chapters resolve to in the
         # yt-dlp CLI; there is no "chapters" PP and no "metadata"
@@ -551,7 +572,7 @@ def build_media_options(
         options.setdefault("postprocessors", []).append(
             {
                 "key": "FFmpegMetadata",
-                "add_metadata": panel.embed_metadata(),
+                "add_metadata": panel.embed_metadata() or keeps_tracks,
                 "add_chapters": panel.embed_chapters(),
             }
         )

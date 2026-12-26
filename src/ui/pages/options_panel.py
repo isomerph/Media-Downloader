@@ -423,8 +423,25 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         grid.addWidget(self.mp3_quality_label, row, 2)
         grid.addWidget(self.mp3_quality_combo, row, 3)
         row += 1
+        grid.addWidget(QLabel(tr("Audio language:", "OptionsPanel")), row, 0)
+        self.audio_language_edit = QLineEdit()
+        self.audio_language_edit.setPlaceholderText(tr("e.g. en  or  en, de", "OptionsPanel"))
+        self.audio_language_edit.setAccessibleName(tr("Audio language", "OptionsPanel"))
+        self.audio_language_edit.setToolTip(
+            tr(
+                "For videos that offer several audio languages. One code (en) picks that language; several "
+                "(en, de) keep one track per language in the same file. A video that does not list the "
+                "language downloads with its normal audio.",
+                "OptionsPanel",
+            )
+        )
+        grid.addWidget(self.audio_language_edit, row, 1, 1, 3)
+        row += 1
         self.audio_tab_note = QLabel(
-            tr("These options apply to Audio only downloads. Choose Audio only above.", "OptionsPanel")
+            tr(
+                "Save as and Audio quality apply to Audio only downloads. Audio language applies to videos too.",
+                "OptionsPanel",
+            )
         )
         self.audio_tab_note.setWordWrap(True)
         grid.addWidget(self.audio_tab_note, row, 0, 1, 4)

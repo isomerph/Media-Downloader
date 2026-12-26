@@ -94,6 +94,7 @@ Everything Media Downloader Ultra can do, grouped by area. For a short overview 
 
 ## 🛡️ Reliability, diagnostics and privacy
 
+- Audio language choice, several audio tracks in one file, quality up to 8K, HDR names in the format lists.
 - Proxy policy per site: direct only, proxy required (never falls back to direct), direct-then-proxy or proxy-then-direct, with per-site rules.
 - Diagnostics Center for internet, DNS, proxy, cookies and extractors, with repair hints.
 - One-click **redacted diagnostic bundle** for bug reports.

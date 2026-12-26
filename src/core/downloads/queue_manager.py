@@ -2925,6 +2925,9 @@ class SettingsPanel:
     def current_settings_dict(self) -> dict:
         return dict(self.s)
 
+    def audio_language(self):
+        return self._text("audio_language", "")
+
     def proxy_policy(self):
         return self._text("proxy_policy", "auto")
 
